@@ -8,6 +8,8 @@ import {
 } from '../utils/index.js';
 import config from '../config/index.js';
 import UserRepository from '../repositories/UserRepository.js';
+import CompanyRepository from '../repositories/CompanyRepository.js';
+import companyService from './companyService.js';
 import { sanitizeUserForResponse } from '../utils/filePaths.js';
 import { logger } from '../utils/index.js';
 
@@ -23,24 +25,55 @@ export const generateTokens = (userId) => {
 };
 
 export const register = async (userData) => {
-  const { name, email, password } = userData;
+  const { name, email, password, mode, companyName, inviteCode } = userData;
 
   const existingUser = await UserRepository.findByEmail(email);
   if (existingUser) {
     throw new ConflictError('User with this email already exists');
   }
 
-  const user = await UserRepository.create({
-    name,
-    email,
-    password,
-  });
+  let user;
+
+  if (mode === 'create') {
+    // Founding member: creates the company and becomes its approved CEO.
+    const company = await companyService.createCompany({ name: companyName });
+    user = await UserRepository.create({
+      name,
+      email,
+      password,
+      role: 'CEO',
+      approvalStatus: 'APPROVED',
+      company: company._id,
+    });
+    await CompanyRepository.updateById(company._id, { createdBy: user._id });
+  } else if (mode === 'join') {
+    // Joins an existing company by invite code and awaits approval.
+    const company = await companyService.findCompanyByInviteCode(inviteCode);
+    user = await UserRepository.create({
+      name,
+      email,
+      password,
+      role: 'EMPLOYEE',
+      approvalStatus: 'PENDING',
+      company: company._id,
+      joinAttemptHistory: [{ company: company._id, attemptedAt: new Date() }],
+    });
+  } else {
+    // Company-less signup (legacy): user can create or join a company later.
+    user = await UserRepository.create({
+      name,
+      email,
+      password,
+    });
+  }
 
   const { accessToken, refreshToken } = generateTokens(user._id);
   await UserRepository.updateRefreshToken(user._id, refreshToken);
 
+  const populatedUser = await UserRepository.findByIdWithCompany(user._id);
+
   return {
-    user: sanitizeUserForResponse(user),
+    user: sanitizeUserForResponse(populatedUser || user),
     accessToken,
     refreshToken,
   };
@@ -109,7 +142,7 @@ export const refreshToken = async (token) => {
 };
 
 export const getCurrentUser = async (userId) => {
-  const user = await UserRepository.findById(userId);
+  const user = await UserRepository.findByIdWithCompany(userId);
   if (!user) {
     throw new NotFoundError('User not found');
   }
@@ -117,7 +150,15 @@ export const getCurrentUser = async (userId) => {
 };
 
 export const updateProfile = async (userId, updateData) => {
-  const { email } = updateData;
+  const allowedFields = ['name', 'email', 'department'];
+  const sanitizedUpdate = {};
+  for (const field of allowedFields) {
+    if (updateData[field] !== undefined) {
+      sanitizedUpdate[field] = updateData[field];
+    }
+  }
+
+  const { email } = sanitizedUpdate;
   if (email) {
     const existingUser = await UserRepository.findOne({ email, _id: { $ne: userId } });
     if (existingUser) {
@@ -125,8 +166,9 @@ export const updateProfile = async (userId, updateData) => {
     }
   }
 
-  const user = await UserRepository.updateById(userId, updateData);
-  return sanitizeUserForResponse(user);
+  const user = await UserRepository.updateById(userId, sanitizedUpdate);
+  const populatedUser = await UserRepository.findByIdWithCompany(user._id);
+  return sanitizeUserForResponse(populatedUser || user);
 };
 
 export const generateVerificationToken = async (userId) => {

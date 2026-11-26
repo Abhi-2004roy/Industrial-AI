@@ -15,7 +15,7 @@ const __filename = fileURLToPath(import.meta.url)
 const __dirname = path.dirname(__filename)
 const uploadsDir = path.resolve(__dirname, '..', config.uploadPath)
 
-export const uploadDocument = async (userId, file, data) => {
+export const uploadDocument = async (user, file, data) => {
   if (!file) {
     throw new BadRequestError('No file uploaded')
   }
@@ -29,33 +29,34 @@ export const uploadDocument = async (userId, file, data) => {
     fileSize: file.size,
     mimeType: file.mimetype,
     fileType: file.mimetype.split('/')[1],
-    uploader: userId,
+    uploader: user._id,
+    company: user.company,
     status: 'completed'
   })
 
   return document
 }
 
-export const getDocuments = async (userId, options = {}) => {
-  return DocumentRepository.findByUploader(userId, options)
+export const getDocuments = async (companyId, options = {}) => {
+  return DocumentRepository.findByCompany(companyId, options)
 }
 
-export const getDocumentById = async (userId, docId) => {
+export const getDocumentById = async (companyId, docId) => {
   const doc = await DocumentRepository.findById(docId)
   if (!doc) {
     throw new NotFoundError('Document not found')
   }
 
-  const uploaderId = doc.uploader?._id?.toString?.() || doc.uploader?.toString?.()
-  if (uploaderId !== userId.toString()) {
+  const docCompany = doc.company?._id?.toString?.() || doc.company?.toString?.()
+  if (docCompany !== companyId?.toString?.()) {
     throw new NotFoundError('Document not found')
   }
 
   return doc
 }
 
-export const deleteDocument = async (userId, docId) => {
-  const doc = await getDocumentById(userId, docId)
+export const deleteDocument = async (companyId, docId) => {
+  const doc = await getDocumentById(companyId, docId)
   const storedFileName = doc.fileName || path.basename(doc.filePath || '')
   const filePath = resolveUploadAbsolutePath(storedFileName, uploadsDir)
 
@@ -86,5 +87,7 @@ export const uploadProfileImage = async (userId, file) => {
     avatar: file.filename,
   })
 
-  return sanitizeUserForResponse(user)
+  const populatedUser = await UserRepository.findByIdWithCompany(user._id)
+
+  return sanitizeUserForResponse(populatedUser || user)
 }

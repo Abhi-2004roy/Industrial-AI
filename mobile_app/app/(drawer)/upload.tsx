@@ -6,8 +6,11 @@ import { useMemo, useState } from 'react';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Screen } from '@/components/ui/Screen';
-import { Card, PrimaryButton, TextField } from '@/components/ui/primitives';
+import { useTopToast } from '@/components/ui/TopToastBanner';
+import { Card, PrimaryButton, RestrictedAccess, TextField } from '@/components/ui/primitives';
+import { canUploadDocuments } from '@/constants/roles';
 import type { Palette } from '@/constants/theme';
+import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import { documentsApi } from '@/services/api';
 
@@ -20,7 +23,9 @@ interface PickedFile {
 
 export default function UploadScreen() {
   const router = useRouter();
+  const { user } = useAuth();
   const { colors, isDark } = useTheme();
+  const { showDocumentToast } = useTopToast();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const [file, setFile] = useState<PickedFile | null>(null);
   const [title, setTitle] = useState('');
@@ -72,8 +77,12 @@ export default function UploadScreen() {
       formData.append('title', title.trim());
       formData.append('description', description.trim());
 
-      await documentsApi.upload(formData);
+      const uploaded = await documentsApi.upload(formData);
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      showDocumentToast(uploaded?.title || title.trim(), {
+        id: uploaded?._id,
+        createdAt: uploaded?.createdAt,
+      });
       Alert.alert('Upload complete', 'Your document was uploaded successfully.');
       router.push('/documents');
     } catch (err) {
@@ -85,6 +94,14 @@ export default function UploadScreen() {
       setUploading(false);
     }
   };
+
+  if (!canUploadDocuments(user?.role)) {
+    return (
+      <Screen title="Upload Document" subtitle="Add a new document to your knowledge base.">
+        <RestrictedAccess message="Only CEOs, CFOs and Managers can upload documents." />
+      </Screen>
+    );
+  }
 
   return (
     <Screen title="Upload Document" subtitle="Add a new document to your knowledge base.">

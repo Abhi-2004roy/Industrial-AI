@@ -5,8 +5,16 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Screen } from '@/components/ui/Screen';
-import { Card, PrimaryButton, SectionTitle, StatCard } from '@/components/ui/primitives';
+import {
+  Card,
+  PrimaryButton,
+  RestrictedAccess,
+  SectionTitle,
+  StatCard,
+} from '@/components/ui/primitives';
+import { canViewAnalytics } from '@/constants/roles';
 import type { Palette } from '@/constants/theme';
+import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import {
   ApiError,
@@ -18,6 +26,7 @@ import {
 const PIE_COLORS = ['#ef4444', '#22c55e', '#3b82f6', '#f59e0b'];
 
 export default function AnalyticsScreen() {
+  const { user } = useAuth();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const [metrics, setMetrics] = useState<AnalyticsMetrics | null>(null);
@@ -105,6 +114,14 @@ export default function AnalyticsScreen() {
         ...result.growthAndDegradationData.flatMap((d) => [d.valueDegradation, d.companyGrowth])
       )
     : 1;
+
+  if (!canViewAnalytics(user?.role)) {
+    return (
+      <Screen title="Analytics" subtitle="Track usage and analyze industrial PDFs with AI.">
+        <RestrictedAccess message="Only CEOs and CFOs can view analytics." />
+      </Screen>
+    );
+  }
 
   return (
     <Screen

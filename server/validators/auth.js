@@ -37,6 +37,20 @@ export const registerValidation = [
   body('name').trim().notEmpty().withMessage('Name is required'),
   body('email').trim().isEmail().withMessage('Please enter a valid email'),
   body('password').isLength({ min: 6 }).withMessage('Password must be at least 6 characters long'),
+  body('mode')
+    .optional({ values: 'falsy' })
+    .isIn(['create', 'join'])
+    .withMessage("mode must be either 'create' or 'join'"),
+  body('companyName')
+    .if((value, { req }) => req.body.mode === 'create')
+    .trim()
+    .notEmpty()
+    .withMessage('Company name is required to create a company'),
+  body('inviteCode')
+    .if((value, { req }) => req.body.mode === 'join')
+    .trim()
+    .notEmpty()
+    .withMessage('Company invite code is required to join a company'),
 ];
 
 export const loginValidation = [

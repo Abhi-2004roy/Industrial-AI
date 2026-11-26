@@ -15,6 +15,8 @@ import {
   useKeyboardAwareScroll,
 } from '@/hooks/use-animated-keyboard-height';
 
+type RegisterMode = 'join' | 'create';
+
 export default function RegisterScreen() {
   const router = useRouter();
   const { signUp } = useAuth();
@@ -23,12 +25,21 @@ export default function RegisterScreen() {
   const { keyboardSpacerStyle } = useAnimatedKeyboardHeight();
   const { scrollRef, setFocusedInput } = useKeyboardAwareScroll();
 
+  const [mode, setMode] = useState<RegisterMode>('join');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [inviteCode, setInviteCode] = useState('');
+  const [companyName, setCompanyName] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const selectMode = (next: RegisterMode) => {
+    if (next === mode) return;
+    setMode(next);
+    setError('');
+  };
 
   const onSubmit = async () => {
     if (!name.trim() || !email.trim() || !password) {
@@ -43,10 +54,34 @@ export default function RegisterScreen() {
       setError('Passwords do not match');
       return;
     }
+    if (mode === 'join' && !inviteCode.trim()) {
+      setError('Enter the company invite code');
+      return;
+    }
+    if (mode === 'create' && !companyName.trim()) {
+      setError('Enter your company name');
+      return;
+    }
     setError('');
     setBusy(true);
     try {
-      await signUp({ name: name.trim(), email: email.trim(), password });
+      if (mode === 'create') {
+        await signUp({
+          name: name.trim(),
+          email: email.trim(),
+          password,
+          mode: 'create',
+          companyName: companyName.trim(),
+        });
+      } else {
+        await signUp({
+          name: name.trim(),
+          email: email.trim(),
+          password,
+          mode: 'join',
+          inviteCode: inviteCode.trim().toUpperCase(),
+        });
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign up failed');
     } finally {
@@ -68,6 +103,33 @@ export default function RegisterScreen() {
             </View>
             <Text style={styles.title}>Create Account</Text>
             <Text style={styles.subtitle}>Join the Industrial AI Knowledge Hub</Text>
+          </View>
+
+          <View style={styles.tabs}>
+            <Pressable
+              onPress={() => selectMode('join')}
+              style={[styles.tab, mode === 'join' && styles.tabActive]}>
+              <Ionicons
+                name="enter-outline"
+                size={16}
+                color={mode === 'join' ? '#ffffff' : colors.textMuted}
+              />
+              <Text style={[styles.tabLabel, mode === 'join' && styles.tabLabelActive]}>
+                Join with Code
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => selectMode('create')}
+              style={[styles.tab, mode === 'create' && styles.tabActive]}>
+              <Ionicons
+                name="business-outline"
+                size={16}
+                color={mode === 'create' ? '#ffffff' : colors.textMuted}
+              />
+              <Text style={[styles.tabLabel, mode === 'create' && styles.tabLabelActive]}>
+                Create Company
+              </Text>
+            </Pressable>
           </View>
 
           {error ? (
@@ -96,6 +158,36 @@ export default function RegisterScreen() {
             textContentType="emailAddress"
           />
 
+          {mode === 'join' ? (
+            <>
+              <TextField
+                label="Company Invite Code"
+                value={inviteCode}
+                onChangeText={(text) => setInviteCode(text.toUpperCase())}
+                placeholder="IAI-XXXXXX"
+                autoCapitalize="characters"
+                autoCorrect={false}
+                autoComplete="off"
+              />
+              <Text style={styles.helper}>
+                Ask your company CEO, CFO, or Manager for the invite code.
+              </Text>
+            </>
+          ) : (
+            <>
+              <TextField
+                label="Company Name"
+                value={companyName}
+                onChangeText={setCompanyName}
+                placeholder="Acme Industrial"
+                autoCapitalize="words"
+              />
+              <Text style={styles.helper}>
+                You will become the CEO and receive a private invite code for your team.
+              </Text>
+            </>
+          )}
+
           <TextField
             label="Password"
             value={password}
@@ -114,7 +206,7 @@ export default function RegisterScreen() {
           />
 
           <PrimaryButton
-            label="Create Account"
+            label={mode === 'create' ? 'Create Company' : 'Request to Join'}
             onPress={onSubmit}
             loading={busy}
             icon="person-add-outline"
@@ -146,7 +238,7 @@ const createStyles = (c: Palette, dark: boolean) =>
     },
     brand: {
       alignItems: 'center',
-      marginBottom: 28,
+      marginBottom: 24,
     },
     logo: {
       width: 56,
@@ -170,6 +262,40 @@ const createStyles = (c: Palette, dark: boolean) =>
     subtitle: {
       marginTop: 4,
       fontSize: 14,
+      color: c.textMuted,
+    },
+    tabs: {
+      flexDirection: 'row',
+      gap: 8,
+      backgroundColor: c.surfaceAlt,
+      borderRadius: 12,
+      padding: 4,
+      marginBottom: 20,
+    },
+    tab: {
+      flex: 1,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 6,
+      paddingVertical: 10,
+      borderRadius: 9,
+    },
+    tabActive: {
+      backgroundColor: c.primary,
+    },
+    tabLabel: {
+      fontSize: 14,
+      fontWeight: '600',
+      color: c.textMuted,
+    },
+    tabLabelActive: {
+      color: '#ffffff',
+    },
+    helper: {
+      marginTop: -6,
+      marginBottom: 16,
+      fontSize: 12,
       color: c.textMuted,
     },
     errorBox: {

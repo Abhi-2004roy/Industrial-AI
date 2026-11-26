@@ -13,7 +13,7 @@ export const unstable_settings = {
 };
 
 function RootNavigator() {
-  const { loading, isAuthenticated } = useAuth();
+  const { loading, isAuthenticated, user } = useAuth();
   const { colors, isDark } = useTheme();
 
   if (loading) {
@@ -24,6 +24,10 @@ function RootNavigator() {
     );
   }
 
+  // The drawer is only reachable once the user is an APPROVED company member;
+  // every other authenticated state is redirected to the pending-approval gate.
+  const isApproved = isAuthenticated && user?.approvalStatus === 'APPROVED';
+
   return (
     <>
       <Stack
@@ -31,8 +35,12 @@ function RootNavigator() {
           headerShown: false,
           contentStyle: { backgroundColor: colors.background },
         }}>
-        <Stack.Protected guard={isAuthenticated}>
+        <Stack.Protected guard={isApproved}>
           <Stack.Screen name="(drawer)" />
+        </Stack.Protected>
+
+        <Stack.Protected guard={isAuthenticated && !isApproved}>
+          <Stack.Screen name="pending-approval" />
         </Stack.Protected>
 
         <Stack.Protected guard={!isAuthenticated}>

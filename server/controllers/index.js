@@ -1,3 +1,6 @@
 export { default as authController } from './authController.js'
 export { default as documentController } from './documentController.js'
 export { default as analyticsController } from './analyticsController.js'
+export { default as companyController } from './companyController.js'
+export { default as notificationController } from './notificationController.js'
+export { default as userController } from './userController.js'

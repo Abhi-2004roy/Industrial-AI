@@ -1,24 +1,17 @@
 import * as Haptics from 'expo-haptics';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Alert, StyleSheet, Switch, Text, View } from 'react-native';
 
 import { Screen } from '@/components/ui/Screen';
 import { Card, PrimaryButton, SectionTitle, TextField } from '@/components/ui/primitives';
 import type { Palette } from '@/constants/theme';
-import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 
 export default function SettingsScreen() {
-  const { user } = useAuth();
   const { colors, isDark, toggleTheme } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
-  const [company, setCompany] = useState('Industrial AI');
   const [emailNotifications, setEmailNotifications] = useState(true);
   const [twoFactor, setTwoFactor] = useState(false);
-
-  useEffect(() => {
-    if (user?.department) setCompany(user.department);
-  }, [user?.department]);
 
   const onToggleDarkMode = () => {
     Haptics.selectionAsync();
@@ -51,8 +44,6 @@ export default function SettingsScreen() {
 
       <SectionTitle>Account Settings</SectionTitle>
       <Card>
-        <TextField label="Company Name" value={company} onChangeText={setCompany} />
-
         <View style={styles.switchRow}>
           <View style={styles.switchText}>
             <Text style={styles.switchLabel}>Email Notifications</Text>

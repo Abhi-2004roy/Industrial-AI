@@ -34,9 +34,27 @@ export function sanitizeUserForResponse(user) {
   delete plainUser.resetPasswordExpire
   delete plainUser.emailVerificationToken
   delete plainUser.emailVerificationExpire
+  // Never expose the anti-sabotage join history to clients.
+  delete plainUser.joinAttemptHistory
 
   if (plainUser.avatar) {
     plainUser.avatar = normalizeStoredUploadPath(plainUser.avatar)
+  }
+
+  // Expose a minimal company shape. The invite code is only returned to
+  // approved members; the name is included when the company is populated.
+  const company = plainUser.company
+  if (company && typeof company === 'object' && company._id) {
+    const safeCompany = { _id: company._id }
+    if (company.name) safeCompany.name = company.name
+    if (plainUser.approvalStatus === 'APPROVED' && company.inviteCode) {
+      safeCompany.inviteCode = company.inviteCode
+    }
+    plainUser.company = safeCompany
+  } else if (company) {
+    plainUser.company = { _id: company }
+  } else {
+    plainUser.company = null
   }
 
   return plainUser

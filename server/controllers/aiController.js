@@ -129,8 +129,8 @@ export const chatWithAI = async (req, res, next) => {
       throw new BadRequestError('Prompt and documentId are required')
     }
 
-    // Get document from DB
-    const document = await Document.findById(documentId)
+    // Get document from DB, scoped to the caller's company (tenant isolation)
+    const document = await Document.findOne({ _id: documentId, company: req.user.company })
     if (!document) {
       throw new NotFoundError('Document not found')
     }
@@ -168,8 +168,7 @@ User Message: ${prompt}
 Instructions:
 1. Answer the user's message using the information provided in the Document Context.
 2. If the user is just saying hello or asking for a summary, greet them or summarize the document naturally.
-3. If the user asks a specific question and the answer cannot be found in the context, politely inform them that the information is missing from the document.
-4. If  `
+3. If the user asks a specific question and the answer cannot be found in the context, politely inform them that the information is missing from the document.`
     // Call Gemini with retry + model fallback for transient 503/429 errors.
     const text = await generateContentWithFallback(fullPrompt)
 

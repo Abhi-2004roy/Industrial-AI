@@ -104,7 +104,7 @@ export class ApiError extends Error {
 // Core request helper
 // ---------------------------------------------------------------------------
 
-type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE';
+type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 interface RequestOptions {
   method?: HttpMethod;
@@ -199,11 +199,28 @@ interface Envelope<T> {
   message?: string;
 }
 
+export type ApiRole = 'CEO' | 'CFO' | 'MANAGER' | 'EMPLOYEE';
+export type ApiApprovalStatus = 'APPROVED' | 'PENDING' | 'REJECTED' | 'KICKED' | 'NONE';
+
+/**
+ * Company summary attached to the sanitized user. `inviteCode` is ONLY present
+ * when the viewer's `approvalStatus === 'APPROVED'` (see the backend contract).
+ */
+export interface ApiCompanySummary {
+  _id: string;
+  name?: string;
+  inviteCode?: string;
+}
+
 export interface ApiUser {
   _id: string;
   name: string;
   email: string;
-  role: string;
+  role: ApiRole;
+  approvalStatus: ApiApprovalStatus;
+  company?: ApiCompanySummary | null;
+  statusMessage?: string;
+  statusUpdatedBy?: string;
   department?: string;
   avatar?: string;
   provider?: string;
@@ -212,6 +229,35 @@ export interface ApiUser {
   lastLoginPlatform?: 'web' | 'mobile';
   createdAt?: string;
   updatedAt?: string;
+}
+
+/** A pending join request returned by `GET /notifications`. */
+export interface PendingRequest {
+  _id: string;
+  name: string;
+  email: string;
+  avatar?: string;
+  createdAt?: string;
+}
+
+/** A document upload notification returned by `GET /notifications` (last 12 hours). */
+export interface NotificationItem {
+  id: string;
+  type: 'document_upload';
+  title: string;
+  documentTitle: string;
+  uploadedBy?: string;
+  createdAt: string;
+}
+
+export interface NotificationsResult {
+  pendingRequests: PendingRequest[];
+  items: NotificationItem[];
+}
+
+export interface CompanyUsersResult {
+  company: { _id: string; name: string; inviteCode?: string } | null;
+  users: ApiUser[];
 }
 
 export interface AuthResult {
@@ -266,6 +312,12 @@ export interface RegisterPayload {
   name: string;
   email: string;
   password: string;
+  /** `create` → become a CEO of a new company; `join` → request to join by code. */
+  mode?: 'create' | 'join';
+  /** Required when `mode === 'create'`. */
+  companyName?: string;
+  /** Required when `mode === 'join'`. */
+  inviteCode?: string;
 }
 
 /** React Native file descriptor for `multipart/form-data` uploads. */
@@ -397,5 +449,75 @@ export const aiApi = {
       body: { prompt, documentId },
     });
     return res.data.text;
+  },
+};
+
+/**
+ * Company join/switch endpoints (`/api/v1/companies`). Authenticated but usable
+ * by any approval status (`PENDING`/`REJECTED`/`KICKED`/`NONE`) — no approval
+ * guard. Each returns the freshly-updated sanitized user.
+ */
+export const companiesApi = {
+  async cancelRequest(): Promise<ApiUser> {
+    const res = await request<Envelope<ApiUser>>('/companies/cancel-request', { method: 'POST' });
+    return res.data;
+  },
+
+  async joinByCode(inviteCode: string): Promise<ApiUser> {
+    const res = await request<Envelope<ApiUser>>('/companies/join-by-code', {
+      method: 'POST',
+      body: { inviteCode: inviteCode.trim().toUpperCase() },
+    });
+    return res.data;
+  },
+
+  async createCompany(companyName: string): Promise<ApiUser> {
+    const res = await request<Envelope<ApiUser>>('/companies/create', {
+      method: 'POST',
+      body: { companyName: companyName.trim() },
+    });
+    return res.data;
+  },
+};
+
+export const notificationsApi = {
+  async list(): Promise<NotificationsResult> {
+    const res = await request<Envelope<NotificationsResult>>('/notifications');
+    return res.data;
+  },
+
+  async handleRequest(
+    userId: string,
+    action: 'approve' | 'reject',
+    message?: string
+  ): Promise<ApiUser> {
+    const res = await request<Envelope<ApiUser>>(`/notifications/requests/${userId}`, {
+      method: 'PATCH',
+      body: { action, message },
+    });
+    return res.data;
+  },
+};
+
+export const usersApi = {
+  async list(): Promise<CompanyUsersResult> {
+    const res = await request<Envelope<CompanyUsersResult>>('/users');
+    return res.data;
+  },
+
+  async updateRole(userId: string, role: 'CFO' | 'MANAGER' | 'EMPLOYEE'): Promise<ApiUser> {
+    const res = await request<Envelope<ApiUser>>(`/users/${userId}/role`, {
+      method: 'PATCH',
+      body: { role },
+    });
+    return res.data;
+  },
+
+  async kick(userId: string, message: string): Promise<ApiUser> {
+    const res = await request<Envelope<ApiUser>>(`/users/${userId}/kick`, {
+      method: 'POST',
+      body: { message: message.trim() },
+    });
+    return res.data;
   },
 };

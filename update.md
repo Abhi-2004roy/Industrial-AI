@@ -280,8 +280,8 @@ Files Modified:
 
 ## Gemini Model Switch
 
-### Switched from gemini-2.0-flash to gemini-1.5-flash
-- **Changed model initialization** in `server/controllers/aiController.js` to use `gemini-1.5-flash` instead of `gemini-2.0-flash`
+### Switched from gemini-2.0-flash to gemini-1.5-flash to gemini-3.8-flash and fallback gemini-3.5-flash
+- **Changed model initialization** in `server/controllers/aiController.js` to use `gemini-3.5-flash` instead of `gemini-3.8-flash`
 - **Verified text truncation** is still in place (15,000 characters)
 - **Restarted backend server** to apply changes; server is now running successfully on port 5000
 

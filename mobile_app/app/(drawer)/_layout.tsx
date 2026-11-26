@@ -6,15 +6,18 @@ import {
 import * as Haptics from 'expo-haptics';
 import { usePathname } from 'expo-router';
 import { Drawer } from 'expo-router/drawer';
-import { useMemo } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo } from 'react';
+import { AppState, Image, Pressable, Share, StyleSheet, Text, View } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
+import { TopToastProvider, useTopToast } from '@/components/ui/TopToastBanner';
+import { Badge } from '@/components/ui/primitives';
 import { DRAWER_ITEMS } from '@/constants/navigation';
+import { canUploadDocuments, canViewAnalytics, roleColor, roleLabel } from '@/constants/roles';
 import type { Palette } from '@/constants/theme';
 import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
-import { resolveAssetUrl } from '@/services/api';
+import { notificationsApi, resolveAssetUrl } from '@/services/api';
 
 /**
  * Custom scrollable drawer menu: brand header, the same left-sidebar sections as
@@ -29,7 +32,18 @@ function CustomDrawerContent(props: DrawerContentComponentProps) {
   const styles = useMemo(() => createStyles(colors), [colors]);
   const avatarUri = resolveAssetUrl(user?.avatar);
 
+  const companyName = user?.company?.name ?? '';
+  const inviteCode = user?.company?.inviteCode ?? '';
+  const role = user?.role;
+
   const isActive = (name: string) => pathname === (name === 'index' ? '/' : `/${name}`);
+
+  // Hide menu items the backend would reject for this role.
+  const visibleItems = DRAWER_ITEMS.filter((item) => {
+    if (item.name === 'upload') return canUploadDocuments(role);
+    if (item.name === 'analytics') return canViewAnalytics(role);
+    return true;
+  });
 
   const onNavigate = (name: string) => {
     Haptics.selectionAsync();
@@ -39,6 +53,18 @@ function CustomDrawerContent(props: DrawerContentComponentProps) {
   const onToggleTheme = () => {
     Haptics.selectionAsync();
     toggleTheme();
+  };
+
+  const onShareInvite = async () => {
+    if (!inviteCode) return;
+    await Haptics.selectionAsync();
+    try {
+      await Share.share({
+        message: `Join ${companyName || 'our company'} on Industrial AI with invite code: ${inviteCode}`,
+      });
+    } catch {
+      // User dismissed the share sheet — nothing to do.
+    }
   };
 
   const onLogout = async () => {
@@ -62,8 +88,29 @@ function CustomDrawerContent(props: DrawerContentComponentProps) {
         </View>
       </View>
 
+      {user ? (
+        <View style={styles.companyBlock}>
+          <View style={styles.companyRow}>
+            <Ionicons name="business-outline" size={15} color={colors.sidebarText} />
+            <Text style={styles.companyName} numberOfLines={1}>
+              {companyName || 'No company'}
+            </Text>
+            <Badge label={roleLabel(role)} color={roleColor(role)} />
+          </View>
+          {inviteCode ? (
+            <Pressable
+              onPress={onShareInvite}
+              style={({ pressed }) => [styles.invitePill, pressed && styles.invitePillPressed]}>
+              <Ionicons name="key-outline" size={14} color="#ffffff" />
+              <Text style={styles.inviteCode}>{inviteCode}</Text>
+              <Ionicons name="share-social-outline" size={14} color={colors.sidebarText} />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
       <View style={styles.nav}>
-        {DRAWER_ITEMS.map((item) => {
+        {visibleItems.map((item) => {
           const active = isActive(item.name);
           return (
             <Pressable
@@ -126,34 +173,75 @@ function CustomDrawerContent(props: DrawerContentComponentProps) {
   );
 }
 
+function DocumentNotificationWatcher() {
+  const { user } = useAuth();
+  const pathname = usePathname();
+  const { showDocumentToast, checkAndMarkDocument } = useTopToast();
+
+  useEffect(() => {
+    if (!user || user.approvalStatus !== 'APPROVED') return;
+
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const res = await notificationsApi.list();
+        if (cancelled) return;
+        const newest = res.items?.[0];
+        if (newest && checkAndMarkDocument(newest.id, newest.createdAt)) {
+          showDocumentToast(newest.documentTitle);
+        }
+      } catch {
+        // Silent background poll — ignore transient network errors.
+      }
+    };
+
+    poll();
+    const interval = setInterval(poll, 20_000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') poll();
+    });
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+      sub.remove();
+    };
+  }, [user, pathname, showDocumentToast, checkAndMarkDocument]);
+
+  return null;
+}
+
 export default function DrawerLayout() {
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
 
   return (
     <GestureHandlerRootView style={styles.root}>
-      <Drawer
-        drawerContent={(props) => <CustomDrawerContent {...props} />}
-        screenOptions={{
-          headerTitle: 'Industrial AI',
-          headerTitleAlign: 'left',
-          headerStyle: { backgroundColor: colors.primaryDark },
-          headerTintColor: '#ffffff',
-          headerTitleStyle: { fontWeight: '700' },
-          headerShadowVisible: false,
-          drawerStyle: { backgroundColor: colors.sidebar, width: 288 },
-          drawerType: 'front',
-        }}>
-        <Drawer.Screen name="index" />
-        <Drawer.Screen name="documents" />
-        <Drawer.Screen name="upload" />
-        <Drawer.Screen name="ai-chat" />
-        <Drawer.Screen name="analytics" />
-        <Drawer.Screen name="notifications" />
-        <Drawer.Screen name="users" />
-        <Drawer.Screen name="settings" />
-        <Drawer.Screen name="profile" />
-      </Drawer>
+      <TopToastProvider>
+        <DocumentNotificationWatcher />
+        <Drawer
+          drawerContent={(props) => <CustomDrawerContent {...props} />}
+          screenOptions={{
+            headerTitle: 'Industrial AI',
+            headerTitleAlign: 'left',
+            headerStyle: { backgroundColor: colors.primaryDark },
+            headerTintColor: '#ffffff',
+            headerTitleStyle: { fontWeight: '700' },
+            headerShadowVisible: false,
+            drawerStyle: { backgroundColor: colors.sidebar, width: 288 },
+            drawerType: 'front',
+          }}>
+          <Drawer.Screen name="index" />
+          <Drawer.Screen name="documents" />
+          <Drawer.Screen name="upload" />
+          <Drawer.Screen name="ai-chat" />
+          <Drawer.Screen name="analytics" />
+          <Drawer.Screen name="notifications" />
+          <Drawer.Screen name="users" />
+          <Drawer.Screen name="settings" />
+          <Drawer.Screen name="profile" />
+        </Drawer>
+      </TopToastProvider>
     </GestureHandlerRootView>
   );
 }
@@ -202,6 +290,45 @@ const createStyles = (c: Palette) =>
     brandSubtitle: {
       color: c.sidebarText,
       fontSize: 12,
+    },
+    companyBlock: {
+      paddingHorizontal: 20,
+      paddingTop: 14,
+      paddingBottom: 16,
+      gap: 10,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: c.sidebarHover,
+    },
+    companyRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    companyName: {
+      flex: 1,
+      color: '#ffffff',
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    invitePill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+      backgroundColor: c.sidebarActive,
+      borderRadius: 10,
+      paddingHorizontal: 12,
+      paddingVertical: 10,
+    },
+    invitePillPressed: {
+      opacity: 0.85,
+    },
+    inviteCode: {
+      flex: 1,
+      color: '#ffffff',
+      fontSize: 15,
+      fontWeight: '700',
+      letterSpacing: 1.5,
     },
     nav: {
       paddingHorizontal: 12,

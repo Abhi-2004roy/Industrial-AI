@@ -5,18 +5,24 @@ import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native'
 
 import { Screen } from '@/components/ui/Screen';
 import { Card, EmptyState, PrimaryButton } from '@/components/ui/primitives';
+import { canUploadDocuments } from '@/constants/roles';
 import type { Palette } from '@/constants/theme';
+import { useAuth } from '@/context/AuthContext';
 import { useTheme } from '@/context/ThemeContext';
 import { documentsApi, resolveAssetUrl, type ApiDocument } from '@/services/api';
 
 export default function DocumentsScreen() {
   const router = useRouter();
+  const { user } = useAuth();
   const { colors, isDark } = useTheme();
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const [documents, setDocuments] = useState<ApiDocument[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+
+  // Employees can read documents but cannot upload or delete them.
+  const canManage = canUploadDocuments(user?.role);
 
   const load = useCallback(async () => {
     setError('');
@@ -85,12 +91,14 @@ export default function DocumentsScreen() {
       subtitle="Manage and organize your industrial documents."
       refreshing={refreshing}
       onRefresh={onRefresh}>
-      <PrimaryButton
-        label="Upload Document"
-        icon="add-outline"
-        onPress={() => router.push('/upload')}
-        style={styles.uploadButton}
-      />
+      {canManage ? (
+        <PrimaryButton
+          label="Upload Document"
+          icon="add-outline"
+          onPress={() => router.push('/upload')}
+          style={styles.uploadButton}
+        />
+      ) : null}
 
       {error ? (
         <View style={styles.errorBox}>
@@ -137,9 +145,14 @@ export default function DocumentsScreen() {
                 style={styles.openButton}>
                 <Ionicons name="open-outline" size={18} color={colors.primary} />
               </Pressable>
-              <Pressable onPress={() => confirmDelete(doc)} hitSlop={10} style={styles.deleteButton}>
-                <Ionicons name="trash-outline" size={18} color={colors.destructive} />
-              </Pressable>
+              {canManage ? (
+                <Pressable
+                  onPress={() => confirmDelete(doc)}
+                  hitSlop={10}
+                  style={styles.deleteButton}>
+                  <Ionicons name="trash-outline" size={18} color={colors.destructive} />
+                </Pressable>
+              ) : null}
             </View>
             <View style={styles.docFooter}>
               <Text style={styles.docFooterText}>

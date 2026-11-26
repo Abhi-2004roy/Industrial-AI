@@ -3,7 +3,7 @@ import { BadRequestError } from '../utils/index.js'
 
 export const getMetrics = async (req, res, next) => {
   try {
-    const metrics = await analyticsService.getMetrics()
+    const metrics = await analyticsService.getMetrics(req.user.company)
     res.status(200).json({ success: true, data: metrics })
   } catch (err) {
     next(err)

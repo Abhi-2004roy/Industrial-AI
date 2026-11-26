@@ -50,3 +50,10 @@ export class ServiceUnavailableError extends AppError {
     super(message, 503);
   }
 }
+
+export class TooManyRequestsError extends AppError {
+  constructor(message = 'Too many requests', code = 'TOO_MANY_REQUESTS') {
+    super(message, 429);
+    this.code = code;
+  }
+}

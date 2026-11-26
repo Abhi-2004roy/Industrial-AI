@@ -1,6 +1,6 @@
 import mongoose from 'mongoose';
 import bcrypt from 'bcryptjs';
-import { USER_ROLES, AUTH_PROVIDERS } from '../constants/index.js';
+import { AUTH_PROVIDERS } from '../constants/index.js';
 
 const userSchema = new mongoose.Schema(
   {
@@ -26,9 +26,40 @@ const userSchema = new mongoose.Schema(
     },
     role: {
       type: String,
-      enum: Object.values(USER_ROLES),
-      default: USER_ROLES.EMPLOYEE,
+      enum: ['CEO', 'CFO', 'MANAGER', 'EMPLOYEE'],
+      default: 'EMPLOYEE',
     },
+    company: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'Company',
+      default: null,
+      index: true,
+    },
+    approvalStatus: {
+      type: String,
+      enum: ['APPROVED', 'PENDING', 'REJECTED', 'KICKED', 'NONE'],
+      default: 'NONE',
+    },
+    statusMessage: {
+      type: String,
+      default: '',
+    },
+    statusUpdatedBy: {
+      type: String,
+      default: '',
+    },
+    joinAttemptHistory: [
+      {
+        company: {
+          type: mongoose.Schema.Types.ObjectId,
+          ref: 'Company',
+        },
+        attemptedAt: {
+          type: Date,
+          default: Date.now,
+        },
+      },
+    ],
     department: {
       type: String,
       trim: true,

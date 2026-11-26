@@ -1,4 +1,5 @@
 import Groq from 'groq-sdk'
+import mongoose from 'mongoose'
 import ActivityLog from '../models/ActivityLog.js'
 import User from '../models/User.js'
 import Document from '../models/Document.js'
@@ -88,21 +89,33 @@ function parseGroqJson(content) {
   return JSON.parse(jsonMatch[0])
 }
 
-export async function getMetrics() {
+export async function getMetrics(companyId) {
+  const companyObjectId = new mongoose.Types.ObjectId(companyId)
+
   const startOfToday = new Date()
   startOfToday.setHours(0, 0, 0, 0)
 
-  const startOfWeek = new Date()
-  startOfWeek.setDate(startOfWeek.getDate() - 7)
-  startOfWeek.setHours(0, 0, 0, 0)
-
   const [totalLogins, activeUsers, totalDocuments, uploadsToday, viewsThisWeek] =
     await Promise.all([
-      ActivityLog.countDocuments({ action: { $in: ['login', 'register'] } }),
-      User.countDocuments(),
-      Document.countDocuments(),
-      Document.countDocuments({ createdAt: { $gte: startOfToday } }),
+      // Auth activity is attributed through the user's company membership.
+      ActivityLog.aggregate([
+        { $match: { action: { $in: ['login', 'register'] } } },
+        {
+          $lookup: {
+            from: 'users',
+            localField: 'user',
+            foreignField: '_id',
+            as: 'companyUser',
+          },
+        },
+        { $match: { 'companyUser.company': companyObjectId } },
+        { $count: 'total' },
+      ]).then((result) => result[0]?.total || 0),
+      User.countDocuments({ company: companyObjectId }),
+      Document.countDocuments({ company: companyObjectId }),
+      Document.countDocuments({ company: companyObjectId, createdAt: { $gte: startOfToday } }),
       Document.aggregate([
+        { $match: { company: companyObjectId } },
         { $group: { _id: null, total: { $sum: '$views' } } },
       ]).then((result) => result[0]?.total || 0),
     ])

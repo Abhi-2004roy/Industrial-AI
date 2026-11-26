@@ -1,7 +1,7 @@
 import express from 'express'
 import multer from 'multer'
 import { analyticsController } from '../controllers/index.js'
-import { protect } from '../middlewares/index.js'
+import { protect, requireApproved, requireRoles } from '../middlewares/index.js'
 import { BadRequestError } from '../utils/errors.js'
 
 const router = express.Router()
@@ -20,10 +20,13 @@ const pdfUpload = multer({
 
 router.use(protect)
 
-router.get('/metrics', analyticsController.getMetrics)
+router.get('/metrics', requireApproved, analyticsController.getMetrics)
 
+// PDF analytics reports are restricted to CEO / CFO.
 router.post(
   '/analyze-document',
+  requireApproved,
+  requireRoles('CEO', 'CFO'),
   pdfUpload.single('document'),
   analyticsController.analyzeDocument
 )

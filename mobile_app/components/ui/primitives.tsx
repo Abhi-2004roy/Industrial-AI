@@ -191,6 +191,25 @@ export function EmptyState({
   );
 }
 
+// --- Restricted access -----------------------------------------------------
+
+/** Shown when a role navigates to a screen the backend would reject for them. */
+export function RestrictedAccess({ message }: { message?: string }) {
+  const { colors } = useTheme();
+  const styles = useMemo(() => createStyles(colors), [colors]);
+  return (
+    <Card style={styles.restricted}>
+      <View style={styles.restrictedIcon}>
+        <Ionicons name="lock-closed-outline" size={26} color={colors.destructive} />
+      </View>
+      <Text style={styles.restrictedTitle}>Restricted Access</Text>
+      <Text style={styles.restrictedMessage}>
+        {message ?? 'Your role does not have permission to view this screen.'}
+      </Text>
+    </Card>
+  );
+}
+
 // --- Styles ----------------------------------------------------------------
 
 const createStyles = (c: Palette) =>
@@ -311,6 +330,31 @@ const createStyles = (c: Palette) =>
       color: c.text,
     },
     emptyMessage: {
+      fontSize: 14,
+      color: c.textMuted,
+      textAlign: 'center',
+      paddingHorizontal: 24,
+    },
+    restricted: {
+      alignItems: 'center',
+      paddingVertical: 32,
+      gap: 8,
+    },
+    restrictedIcon: {
+      width: 56,
+      height: 56,
+      borderRadius: 28,
+      backgroundColor: `${c.destructive}1a`,
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 4,
+    },
+    restrictedTitle: {
+      fontSize: 17,
+      fontWeight: '700',
+      color: c.text,
+    },
+    restrictedMessage: {
       fontSize: 14,
       color: c.textMuted,
       textAlign: 'center',

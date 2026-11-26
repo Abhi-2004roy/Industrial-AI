@@ -6,8 +6,8 @@ class DocumentRepository extends BaseRepository {
     super(Document)
   }
 
-  async findByUploader(uploaderId, options = {}) {
-    return this.findAll({ uploader: uploaderId }, options)
+  async findByCompany(companyId, options = {}) {
+    return this.findAll({ company: companyId }, options)
   }
 }
 

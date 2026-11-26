@@ -425,3 +425,236 @@ reported as a clean **HTTP 503** JSON (`{ success: false, message: 'AI service i
 
 **Deploy note:** Round 3 backend fixes (validator 400 handling, AI retry/fallback + 503 responses) require a
 redeploy of `server/` to Render to take effect on the live API.
+
+---
+
+## Round 4 — Multi-Tenant Company Auth (Part 1: Backend ONLY)
+
+Scope: backend only, inside `server/` (plus this file). `client/` and all other `mobile_app/` code untouched.
+Must NOT break the `gemini-3.5-flash-lite` retry/fallback, static `/uploads` serving, or existing error handling.
+
+- [x] **R4-Step 1** — DB models + live RBAC middleware. Checkpoint here.
+- [x] **R4-Step 2** — Auth/Company/Rate-limit/Permissions/Notifications/Users APIs.
+
+---
+
+## R4-Step 1 — Database Models & Live RBAC Middleware
+**Status:** [x] Done
+
+Files created (`server/`):
+- **`server/models/Company.js`** (NEW, collection `companies`) — `name` (String, required, unique, trim),
+  `normalizedName` (String, unique, lowercase, index) derived via a `pre('validate')` hook from `name` when
+  absent, `inviteCode` (String, required, unique, uppercase), `createdBy` (ObjectId ref `User`), timestamps.
+- **`server/repositories/CompanyRepository.js`** (NEW) — `findByInviteCode(code)` (trim + uppercase) and
+  `findByNormalizedName(name)` (trim + lowercase), extending `BaseRepository`. Registered in `repositories/index.js`.
+
+Files modified (`server/`):
+1. **`server/models/User.js`** — added `company` (`ObjectId` ref `Company`, default `null`, index),
+   `role` enum changed to `['CEO','CFO','MANAGER','EMPLOYEE']` (default `'EMPLOYEE'`),
+   `approvalStatus` enum `['APPROVED','PENDING','REJECTED','KICKED','NONE']` (default `'NONE'`),
+   `statusMessage` / `statusUpdatedBy` (String, default `''`), and `joinAttemptHistory`
+   (`[{ company: ObjectId ref Company, attemptedAt: Date }]`). Dropped the now-unused `USER_ROLES` import.
+2. **`server/models/Document.js`** — added `company` (`ObjectId` ref `Company`, required, index).
+3. **`server/utils/filePaths.js#sanitizeUserForResponse`** — now strips `joinAttemptHistory` (and still never
+   exposes `password`/tokens) and normalizes `company` into a minimal `{ _id, name? , inviteCode? }` shape:
+   `inviteCode` is **only** included when `approvalStatus === 'APPROVED'`. `role`, `approvalStatus`,
+   `statusMessage`, `statusUpdatedBy` flow through as-is.
+4. **`server/middlewares/auth.js`** — `protect` still loads the **freshest** `User` from MongoDB by
+   `decoded.id` on every request (so kicks/role changes apply immediately, never trusting stale JWT claims)
+   and normalizes a missing `company` to `null`. Added and exported:
+   - `requireApproved` → `403 { success:false, code: req.user.approvalStatus, message: req.user.statusMessage || 'Account is not approved for company access.' }` unless `approvalStatus === 'APPROVED'` **and** `company` is set.
+   - `requireRoles(...allowedRoles)` → `403 { success:false, message }` when `!allowedRoles.includes(req.user.role)` (runs after `requireApproved`).
+5. **`server/utils/errors.js` + `server/utils/index.js`** — added `TooManyRequestsError` (HTTP `429`, carries a
+   `code`, e.g. `JOIN_LIMIT_EXCEEDED`).
+6. **`server/middlewares/index.js`** — re-exports `requireApproved` and `requireRoles`.
+
+Verification: `node --check` on all 10 created/modified files → **all OK (exit 0)**.
+Legacy `authorize` / `isAdmin` / `isManagerOrAdmin` helpers left in place (unused by any route; no runtime impact).
+No changes to `server/app.js`, `/uploads` static serving, or the AI retry/fallback paths.
+
+---
+
+## R4-Step 2 — Auth, Company, Rate-limit, Permissions, Notifications & Users APIs
+**Status:** [x] Done
+
+New files (`server/`):
+- **Services:** `services/companyService.js`, `services/userService.js`, `services/notificationService.js`
+  (registered in `services/index.js`).
+- **Controllers:** `controllers/companyController.js`, `controllers/notificationController.js`,
+  `controllers/userController.js` (registered in `controllers/index.js`).
+- **Routes:** `routes/companies.js`, `routes/notifications.js`, `routes/users.js` (mounted in `routes/index.js`).
+
+Key behaviours:
+1. **Anti-spam join limit (`companyService`)** — `countRecentJoinAttempts(user, companyId)` counts
+   `joinAttemptHistory` entries for that company in the trailing 24h. `assertJoinRateLimit` throws
+   `TooManyRequestsError('…', 'JOIN_LIMIT_EXCEEDED')` at **>= 3**. Every join **appends** to the history and
+   cancellation **never** deletes it.
+2. **Register modes (`authService.register` + `validators/auth.js`)** — `mode:'create'` + `companyName` creates a
+   `Company` (unique `IAI-XXXXXX` code; `409` on duplicate name) and a `CEO`/`APPROVED` user (sets
+   `company.createdBy`); `mode:'join'` + `inviteCode` finds the company (`404` "Invalid company invite code") and
+   creates an `EMPLOYEE`/`PENDING` user with the first `joinAttemptHistory` entry. No mode → a company-less
+   `EMPLOYEE`/`NONE` user (backward-compatible legacy signup). Token field stays `accessToken`; JWT stays `{ id }`.
+3. **Company switch/create routes** — authenticated for ANY status; `cancel-request`, `join-by-code`, `create`
+   (see contract below).
+4. **Company isolation + feature permissions** — every `/documents`, `/ai`, `/analytics` query is scoped to
+   `req.user.company`; route-level guards applied (see contract).
+5. **Notifications + Users/Role-caps/Kick** — see contract below.
+
+Modified files (`server/`): `services/authService.js` (register modes; `getCurrentUser`/`updateProfile` now
+populate `company`), `repositories/UserRepository.js` (`findByEmail` populates `company`; new `findByIdWithCompany`),
+`services/documentService.js` (upload stores `company`; list/get/delete scoped by `companyId`),
+`repositories/DocumentRepository.js` (`findByCompany`), `controllers/documentController.js`,
+`services/analyticsService.js` (`getMetrics(companyId)` — users/documents/logins all scoped via `$lookup`),
+`controllers/analyticsController.js`, `controllers/aiController.js` (`Document.findOne({ _id, company })`),
+`routes/documents.js`, `routes/ai.js`, `routes/analytics.js`, `validators/auth.js`.
+
+Not broken: `gemini-3.5-flash-lite` retry/fallback (`generateContentWithFallback`) and the Groq
+`createCompletionWithRetry` fallback are untouched; `/uploads` static serving and the shared `errorHandler` are
+untouched. The legacy `authorize`/`isAdmin`/`isManagerOrAdmin` helpers remain (unused by any route).
+
+Verification:
+- `node --check` on all 24 created/modified `server/` files → **OK (0 failures)**.
+- Runtime import smoke test: `import('./app.js')` → **APP IMPORT OK** (whole module graph resolves; no
+  syntax/import errors).
+- Recursive router dump of `routes/index.js` confirms all new routes are mounted, and `app.js` mounts
+  `apiRouter` at **`/api/v1`** → `/api/v1/companies`, `/api/v1/notifications`, `/api/v1/users` are live.
+
+---
+
+## PART 1 BACKEND API CONTRACT (for Part 2 mobile UI)
+
+Base: `/api/v1` · Auth: `Authorization: Bearer <accessToken>` (+ `x-platform: mobile`).
+**All success responses are wrapped as `{ success: true, data: <payload> }`** (payload shapes below).
+All errors are `{ success: false, message, ... }` (guards add a `code`, see below).
+
+### User object (sanitized — returned by auth/company/notification/user endpoints)
+```jsonc
+{
+  "_id": "…", "name": "…", "email": "…", "role": "CEO|CFO|MANAGER|EMPLOYEE",
+  "approvalStatus": "APPROVED|PENDING|REJECTED|KICKED|NONE",
+  "statusMessage": "…", "statusUpdatedBy": "CFO (Jane Doe)",   // "" when unset
+  "company": { "_id": "…", "name": "…", "inviteCode": "IAI-7KQ2M9" }, // inviteCode ONLY when approvalStatus === "APPROVED"
+          // or { "_id": "…" } when company exists but is not populated, or null
+  "avatar": "/uploads/x.png", "department": null, "provider": "local",
+  "isEmailVerified": false, "createdAt": "…", "updatedAt": "…"
+}
+```
+Never exposed: `password`, `joinAttemptHistory`, tokens.
+
+### Guards (middleware behaviour)
+- `requireApproved` → **403** `{ success:false, code: <approvalStatus>, message: statusMessage || 'Account is not approved for company access.' }`
+  unless `approvalStatus === 'APPROVED'` **and** `company` is set.
+- `requireRoles(...roles)` → **403** `{ success:false, message }` when the live role is not allowed.
+- Roles/status are re-read from MongoDB on **every** request (kicks & role changes take effect instantly).
+
+### AUTH
+| Method & path | Body | Data payload |
+| --- | --- | --- |
+| `POST /auth/register` | `{ name, email, password, mode?: 'create'\|'join', companyName?, inviteCode? }` | `{ user, accessToken }` |
+| `POST /auth/login` | `{ email, password }` | `{ user, accessToken }` |
+| `GET /auth/me` | — | `user` (works for **every** approvalStatus) |
+| `PUT /auth/me` | `{ name?, email?, department? }` | `user` |
+| `POST /auth/logout` | — | `{ message }` (works for **every** approvalStatus) |
+
+Register errors: `409` email exists / company name exists · `404` `'Invalid company invite code'` · `400` validation.
+
+### COMPANIES (authenticated; for `PENDING`/`REJECTED`/`KICKED`/`NONE` users; `protect` only, no approval required)
+| Method & path | Body | Data payload | Errors |
+| --- | --- | --- | --- |
+| `POST /companies/cancel-request` | — | `user` (`company:null`, `approvalStatus:'NONE'`, `statusMessage/statusUpdatedBy:''`; history kept) | — |
+| `POST /companies/join-by-code` | `{ inviteCode }` | `user` (`company` set, `role:'EMPLOYEE'`, `approvalStatus:'PENDING'`) | `404` invalid code · `429` `{ success:false, code:'JOIN_LIMIT_EXCEEDED', message:'Maximum 3 join requests per company in 24 hours reached. Please try again tomorrow.' }` |
+| `POST /companies/create` | `{ companyName }` | `user` (`role:'CEO'`, `approvalStatus:'APPROVED'`, `company`) | `409` duplicate name |
+
+### DOCUMENTS (all scoped to `req.user.company`)
+| Method & path | Guard | Notes |
+| --- | --- | --- |
+| `GET /documents` | `requireApproved` | `{ data: Document[], pagination:{page,limit,total,pages} }` (still doubly-nested: `data.data`) |
+| `GET /documents/:id` | `requireApproved` | document |
+| `POST /documents/upload` | `requireRoles('CEO','CFO','MANAGER')` | Multer field **`file`** + `title`,`description` |
+| `DELETE /documents/:id` | `requireRoles('CEO','CFO','MANAGER')` | `{ message, data }` |
+| `POST /documents/profile-image` | auth only | Multer field **`image`** → `user` |
+
+### AI & ANALYTICS (scoped to `req.user.company`)
+| Method & path | Guard | Data payload |
+| --- | --- | --- |
+| `POST /ai/chat` | `requireApproved` | `{ text }` (document must belong to the caller's company, else `404`) |
+| `GET /analytics/metrics` | `requireApproved` | `{ totalLogins, activeUsers, totalDocuments, uploadsToday, viewsThisWeek }` (company-scoped) |
+| `POST /analytics/analyze-document` | `requireRoles('CEO','CFO')` | `{ summary, pieChartData[], growthAndDegradationData[] }` (Multer field **`document`**, PDF) |
+
+### NOTIFICATIONS
+| Method & path | Guard | Data payload |
+| --- | --- | --- |
+| `GET /notifications` | `requireApproved` | **CEO/CFO/MANAGER:** `{ pendingRequests: [{ _id, name, email, avatar, createdAt }], items: [] }` (same-company `PENDING` users) · **EMPLOYEE:** `{ pendingRequests: [], items: [] }` |
+| `PATCH /notifications/requests/:userId` | `requireRoles('CEO','CFO','MANAGER')` | Body `{ action:'approve'\|'reject', message? }` → `user`. `approve` ⇒ `APPROVED`+`EMPLOYEE`+`statusMessage:''`; `reject` ⇒ `REJECTED`+`statusMessage:(message\|\|'Your join request was declined.').trim()`+`statusUpdatedBy:'<role> (<name>)'`. `404` if target not same-company `PENDING` |
+
+### USERS
+| Method & path | Guard | Data payload / errors |
+| --- | --- | --- |
+| `GET /users` | `requireApproved` | `{ company: { _id, name, inviteCode }, users: [user…] }` — only `APPROVED` members, sorted CEO→CFO→MANAGER→EMPLOYEE |
+| `PATCH /users/:userId/role` | `requireRoles('CEO','CFO')` | Body `{ role:'CFO'\|'MANAGER'\|'EMPLOYEE' }` → `user`. Target must be same-company, `APPROVED`, not self, not CEO. CFO may only assign MANAGER/EMPLOYEE and cannot touch a CEO/CFO. Caps: **1 CFO** (`409`), **2 MANAGERs** (`409`). A second CEO is never assignable. |
+| `POST /users/:userId/kick` | `requireRoles('CEO','CFO')` | Body `{ message }` (trimmed, min 3 → else `400`) → `user` (`approvalStatus:'KICKED'`, `role:'EMPLOYEE'`, `statusMessage:message`, `statusUpdatedBy:'<role> (<name>)'`, `company` kept). CEO may kick CFO/MANAGER/EMPLOYEE; CFO may only kick MANAGER/EMPLOYEE (`403` on CEO) |
+
+### Invite code
+Format `IAI-XXXXXX`; alphabet excludes `0/O/1/I` (`ABCDEFGHJKLMNPQRSTUVWXYZ23456789`). Unique per company.
+`GET /companies` list endpoint intentionally **not** created (companies are private; joined by code only).
+
+**Deploy note:** the whole Round 4 backend must be redeployed to Render for the mobile app to use it.
+
+---
+
+## Round 4 — PART 2 (Mobile UI)
+
+### R4-P2-Step 1 — API Layer, Invite-Code Signup & Non-Approved Gate — [x] Done
+
+**`services/api.ts`**
+- `ApiUser` extended: `role: ApiRole`, `approvalStatus: ApiApprovalStatus`, `company?: { _id, name?, inviteCode? } | null`, `statusMessage?`, `statusUpdatedBy?` (new exported `ApiRole`/`ApiApprovalStatus`/`ApiCompanySummary` types).
+- `HttpMethod` now includes `PATCH`.
+- New endpoint groups (exact backend paths/shapes):
+  - `companiesApi.cancelRequest()`, `companiesApi.joinByCode(inviteCode)`, `companiesApi.createCompany(companyName)` → each returns the updated `ApiUser`.
+  - `notificationsApi.list()` → `{ pendingRequests: PendingRequest[]; items: unknown[] }`; `notificationsApi.handleRequest(userId, 'approve'|'reject', message?)` → `ApiUser`.
+  - `usersApi.list()` → `{ company: { _id, name, inviteCode? } | null; users: ApiUser[] }`; `usersApi.updateRole(userId, role)`, `usersApi.kick(userId, message)` → `ApiUser`.
+- `RegisterPayload` extended with `mode?: 'create'|'join'`, `companyName?`, `inviteCode?`.
+
+**`constants/roles.ts`** (new) — shared role helpers: `ROLE_ORDER`, `ROLE_META` (label + color), `roleLabel`/`roleColor`, `canUploadDocuments`, `canViewAnalytics`, `canManageUsers`, `assignableRoles(actor,target)`, `canKickRole(actor,target)` — all mirroring the backend guards.
+
+**`app/register.tsx`** — added a 2-tab toggle (**Join with Code** default / **Create Company**); Join shows an auto-uppercased invite-code field (`IAI-XXXXXX`) + helper text, Create shows a company-name field + helper text. Reanimated keyboard spacer, theme colors and `.trim()` on email preserved; submits `mode:'join'` or `mode:'create'` payloads.
+
+**`app/_layout.tsx`** — root guard now computes `isApproved = isAuthenticated && user?.approvalStatus === 'APPROVED'`; `(drawer)` is only mounted when approved, a new `pending-approval` screen is mounted for any other authenticated state, and `login`/`register` for unauthenticated users.
+
+**`app/pending-approval.tsx`** (new) — theme-aware gate rendering all four non-approved states with a Logout button at the bottom: **PENDING** (Check Status + Cancel & Try Another Company), **REJECTED** (statusMessage/statusUpdatedBy + Try Another Company), **KICKED** (prominent red warning card with the exact kick message + Join Another Company), and **NONE** (inline Join-with-Code / Create-Company forms that surface the `429` 3×/day rate-limit error distinctly). REJECTED/KICKED buttons call `cancelRequest()` → `refreshUser()` to return the user to the NONE forms.
+
+Modified/added files: `services/api.ts`, `constants/roles.ts` (new), `app/register.tsx`, `app/_layout.tsx`, `app/pending-approval.tsx` (new).
+
+### R4-P2-Step 2 — Role-Gated Navigation, Live Notifications & Users Management — [x] Done
+
+**`app/(drawer)/_layout.tsx`** — custom drawer header now shows the user's **company name** + a color-coded role `Badge` (`roleLabel`/`roleColor`), plus a tap-to-share **invite-code pill** (visible to approved members with a code) using RN `Share.share` + `Haptics.selectionAsync()`. Menu is role-gated to mirror backend enforcement: **Upload** hidden for `EMPLOYEE` (`canUploadDocuments` → CEO/CFO/MANAGER), **Analytics** hidden for `EMPLOYEE`/`MANAGER` (`canViewAnalytics` → CEO/CFO). Dashboard, Documents, AI Assistant, Notifications, Users, Settings, Profile remain visible to all approved roles.
+
+**`components/ui/primitives.tsx`** — added a reusable `RestrictedAccess` card (lock icon + title + message) for direct-navigation guards.
+
+**`app/(drawer)/documents.tsx`** — Upload CTA and per-row Delete buttons are hidden when `user.role === 'EMPLOYEE'` (`canUploadDocuments`); `useFocusEffect` auto-refresh preserved.
+
+**`app/(drawer)/upload.tsx`** — early-returns a theme-aware `RestrictedAccess` card ("Only CEOs, CFOs and Managers can upload documents.") for unauthorized roles (placed after all hooks).
+
+**`app/(drawer)/analytics.tsx`** — early-returns a theme-aware `RestrictedAccess` card ("Only CEOs and CFOs can view analytics.") for unauthorized roles.
+
+**`app/(drawer)/notifications.tsx`** — replaced static mock with `notificationsApi.list()` fetched via `useFocusEffect` + pull-to-refresh. CEO/CFO/MANAGER (`canReviewJoinRequests`) see **Pending Join Requests** cards (avatar via `resolveAssetUrl` with initial fallback, name, email, requested date) with **Approve** (haptic `Success`) and **Reject** (transparent `Modal` for an optional reason) → `notificationsApi.handleRequest()`, optimistically removed on success. `EMPLOYEE` sees a clean empty state with zero approval controls.
+
+**`app/(drawer)/users.tsx`** — replaced `MEMBERS` mock with `usersApi.list()` via `useFocusEffect` + pull-to-refresh. Top summary card: Company Name, tap-to-share **Invite Code** pill, and live slot counters `CEO n/1 • CFO n/1 • Managers n/2`. Member cards show avatar (`resolveAssetUrl`), name (with `(You)`), email, and a color-coded role `Badge`. Role-gated controls via `assignableRoles`/`canKickRole`: **CEO** (any card except self) → **Change Role** modal (CFO/MANAGER/EMPLOYEE, surfaces `409` cap errors) + **Kick** modal (required reason ≥3 chars); **CFO** (only MANAGER/EMPLOYEE, never CEO/self) → **Change Role** (MANAGER/EMPLOYEE) + **Kick**; **MANAGER**/**EMPLOYEE** strictly read-only. Roster reloads after each action.
+
+**Verification:** `npx tsc --noEmit` and `npx expo lint` both pass (exit code 0) inside `mobile_app/`.
+
+Modified/added files: `app/(drawer)/_layout.tsx`, `app/(drawer)/documents.tsx`, `app/(drawer)/upload.tsx`, `app/(drawer)/analytics.tsx`, `app/(drawer)/notifications.tsx`, `app/(drawer)/users.tsx`, `components/ui/primitives.tsx`.
+
+
+---
+
+### R4-P2-Step 3 — Targeted UX & Notification Fixes — [x] Done
+
+1. **Notch Overlap Fix (`mobile_app/app/pending-approval.tsx`)** — Wrapped the `<Screen>` inside `SafeAreaView` (`edges={['top', 'bottom']}`) from `react-native-safe-area-context` so the company invite-code/create forms and status cards stay clear of the status bar/notch and home indicator.
+2. **Removed Company Name from Settings (`mobile_app/app/(drawer)/settings.tsx` + `server/services/authService.js`)** — Removed the editable Company Name field from `settings.tsx` (company name is shown in the Drawer menu). Hardened `authService.updateProfile` to whitelist only `['name', 'email', 'department']` so `company` (and role/approval fields) can never be overwritten via `PUT /auth/me`.
+3. **12-Hour Document Upload Notifications + 2-Second Top Hover Bar (`server/services/notificationService.js`, `mobile_app/services/api.ts`, `mobile_app/components/ui/TopToastBanner.tsx`, `mobile_app/app/(drawer)/notifications.tsx`, `mobile_app/app/(drawer)/_layout.tsx`, `mobile_app/app/(drawer)/upload.tsx`)**:
+   - `GET /api/v1/notifications` now queries `Document` records for `user.company` created in the last 12 hours (`createdAt >= Date.now() - 12h`), sorted newest first with `uploader` name populated, and returns them in `items` for all approved roles (`CEO`, `CFO`, `MANAGER`, `EMPLOYEE`).
+   - `notifications.tsx` renders the `Recent Document Uploads` feed (title, document title, uploader, relative time) for all approved roles while preserving the `Pending Join Requests` section above it for reviewer roles.
+   - Added `TopToastBanner.tsx` (`TopToastProvider` + `useTopToast`) positioned below `useSafeAreaInsets().top` using Reanimated `withTiming` slide-down/slide-up animations and an exact `2000ms` hover duration. Triggered immediately after upload in `upload.tsx` and via `DocumentNotificationWatcher` polling `notificationsApi.list()` inside `(drawer)/_layout.tsx`.
+
+**Verification:** `npx tsc --noEmit` in `mobile_app/` → exit 0; `node --check` on `server/services/authService.js` and `server/services/notificationService.js` → exit 0; `users.tsx`, `/api/v1/users`, and `client/` untouched.

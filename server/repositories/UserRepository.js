@@ -7,7 +7,11 @@ class UserRepository extends BaseRepository {
   }
 
   async findByEmail(email) {
-    return await User.findOne({ email }).select('+password');
+    return await User.findOne({ email }).select('+password').populate('company');
+  }
+
+  async findByIdWithCompany(userId) {
+    return await User.findById(userId, '-__v').populate('company');
   }
 
   async findByRefreshToken(token) {
