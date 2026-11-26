@@ -140,7 +140,7 @@ export function TopToastProvider({ children }: { children: ReactNode }) {
 
   return (
     <TopToastContext.Provider value={value}>
-      <View style={styles.container}>
+      <View style={styles.container} pointerEvents="box-none">
         {children}
         <Animated.View
           pointerEvents="none"

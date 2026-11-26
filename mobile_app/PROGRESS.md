@@ -658,3 +658,24 @@ Modified/added files: `app/(drawer)/_layout.tsx`, `app/(drawer)/documents.tsx`, 
    - Added `TopToastBanner.tsx` (`TopToastProvider` + `useTopToast`) positioned below `useSafeAreaInsets().top` using Reanimated `withTiming` slide-down/slide-up animations and an exact `2000ms` hover duration. Triggered immediately after upload in `upload.tsx` and via `DocumentNotificationWatcher` polling `notificationsApi.list()` inside `(drawer)/_layout.tsx`.
 
 **Verification:** `npx tsc --noEmit` in `mobile_app/` → exit 0; `node --check` on `server/services/authService.js` and `server/services/notificationService.js` → exit 0; `users.tsx`, `/api/v1/users`, and `client/` untouched.
+
+---
+
+### R4-P2-Step 4 — Login Not Reaching Local Server (Diag & Fix) — [x] Done
+
+**Exact root cause:** `mobile_app/.env` had `EXPO_PUBLIC_API_URL=http://10.94.149.196:5000/api/v1`, a **stale LAN IP** from a previous network. This machine's active **Wi-Fi** IPv4 is now **`10.140.118.196`** (`Get-NetIPAddress` → `InterfaceAlias = Wi-Fi`, DHCP). Because `EXPO_PUBLIC_*` values are **inlined into the JS bundle at Metro bundle time**, the running app kept POSTing `/auth/login` to the dead `10.94.149.196` address — so nothing ever hit the local Express server (`no request logged`) and the button just spun (`no error shown`, since RN `fetch` has no default timeout and a different-subnet address blackholes instead of refusing).
+
+**Evidence (server side is healthy — not the cause):**
+- `Get-NetTCPConnection -LocalPort 5000` → LISTEN on `::` (all interfaces); `GET http://127.0.0.1:5000/api/v1/health` → `200 {"success":true,...}`; `GET http://10.140.118.196:5000/api/v1/health` (LAN) → `200`.
+- `GET http://10.94.149.196:5000/api/v1/health` (the old `.env` target) → **connection timed out** (dead address) → confirms the request never reaches this laptop.
+- `POST /auth/login` invalid → `401` JSON; register (`201`) + login (`200`, `hasToken=true`, `role=EMPLOYEE`, `approvalStatus=NONE`) round-trip succeeded → Express logs and responds correctly, no hang.
+- `node --check server/services/authService.js` and `notificationService.js` → exit 0 (the batch's backend edits are clean; no server file changed in this step).
+
+**Also audited (no change needed / hardened):**
+- `services/api.ts#request` — confirmed it **always executes `fetch`** (no early return / short-circuit before the network call); `authApi.login` (with `auth:false`) is reached from `login.tsx#onSubmit → AuthContext.signIn`, and every failure path rejects with `ApiError` which `login.tsx` renders in its error box (errors are not swallowed).
+- `components/ui/TopToastBanner.tsx` — `TopToastProvider` is mounted **only inside `app/(drawer)/_layout.tsx`**, so it is **not** rendered on the login screen and could not block the Login tap. Hardened anyway: outer wrapper is now `pointerEvents="box-none"` and the floating overlay keeps `pointerEvents="none"`, so the toast can never intercept touches. Its `useAnimatedStyle` is attached to a Reanimated `<Animated.View>` only (never on a `ScrollView` `contentContainerStyle`).
+- `DocumentNotificationWatcher` (`app/(drawer)/_layout.tsx`) — confirmed it polls **only when `user.approvalStatus === 'APPROVED'`**, clears its `setInterval` + `AppState` listener on unmount (with a `cancelled` guard) and never blocks navigation/auth transitions.
+
+**Fix:** updated `mobile_app/.env` → `EXPO_PUBLIC_API_URL=http://10.140.118.196:5000/api/v1` (matches the current Wi-Fi IPv4) and hardened the toast wrapper. Changed files: `mobile_app/.env`, `mobile_app/components/ui/TopToastBanner.tsx`.
+**Verification:** `npx tsc --noEmit` → exit 0; `npx expo lint` → exit 0 (logs confirm `env: export EXPO_PUBLIC_API_URL`).
+**Action required:** restart Metro with a cleared cache so the new `.env` value is re-inlined → `npx expo start -c`.
