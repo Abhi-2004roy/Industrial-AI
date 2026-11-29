@@ -8,6 +8,10 @@ import { Label } from '@/components/ui/label'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Upload, FileText, X } from 'lucide-react'
 import { useThemeContext } from '@/context/ThemeContext'
+import { useAuthContext } from '@/context/AuthContext'
+import { canUploadDocuments } from '@/constants/roles'
+import { RestrictedAccess } from '@/components/common/RestrictedAccess'
+import { useTopToast } from '@/components/common/TopToast'
 import { uploadDocument } from '@/services/api/documents'
 
 export default function UploadDocument() {
@@ -16,7 +20,15 @@ export default function UploadDocument() {
   const [dragging, setDragging] = useState(false)
   const [loading, setLoading] = useState(false)
   const { isDark } = useThemeContext()
+  const { user } = useAuthContext()
+  const { showDocumentToast } = useTopToast()
   const { register, handleSubmit, formState: { errors }, reset } = useForm()
+
+  if (!canUploadDocuments(user?.role)) {
+    return (
+      <RestrictedAccess message="Your role does not have permission to upload documents. Contact your CEO, CFO, or Manager." />
+    )
+  }
 
   const handleDragOver = (e) => {
     e.preventDefault()
@@ -44,6 +56,7 @@ export default function UploadDocument() {
       formData.append('description', data.description)
       
       await uploadDocument(formData)
+      showDocumentToast(data.title)
       navigate('/dashboard/documents')
     } catch (err) {
       console.error(err)

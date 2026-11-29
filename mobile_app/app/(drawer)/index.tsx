@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
-import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Screen } from '@/components/ui/Screen';
 import { Card, EmptyState, SectionTitle, StatCard } from '@/components/ui/primitives';
@@ -25,6 +25,7 @@ export default function DashboardScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
+  const [nowTs, setNowTs] = useState(() => Date.now());
 
   const load = useCallback(async () => {
     setError('');
@@ -49,6 +50,26 @@ export default function DashboardScreen() {
       load();
     }, [load])
   );
+
+  // Live 1s tick that powers the daily-login reset countdown.
+  useEffect(() => {
+    const id = setInterval(() => setNowTs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, []);
+
+  const nextResetMs = useMemo(
+    () => (metrics?.nextResetAt ? new Date(metrics.nextResetAt).getTime() : null),
+    [metrics?.nextResetAt]
+  );
+  const resetRemainingMs = nextResetMs != null ? Math.max(0, nextResetMs - nowTs) : null;
+  const resetCountdown = resetRemainingMs != null ? formatCountdown(resetRemainingMs) : null;
+
+  // When the countdown reaches 00:00:00 the daily window has rolled over — pull
+  // fresh metrics so the counter shows the new day's value (starting at 0).
+  const resetReached = nextResetMs != null && resetRemainingMs === 0;
+  useEffect(() => {
+    if (resetReached) load();
+  }, [resetReached, load]);
 
   const onRefresh = useCallback(async () => {
     setRefreshing(true);
@@ -110,13 +131,24 @@ export default function DashboardScreen() {
           color={colors.accent}
           loading={loading}
         />
-        <StatCard
-          label="Total Logins"
-          value={metrics?.totalLogins ?? 0}
-          icon="trending-up-outline"
-          color={colors.warning}
-          loading={loading}
-        />
+        <Card style={styles.loginCard}>
+          <View style={styles.statTop}>
+            <Text style={styles.statLabel}>Daily Logins</Text>
+            <View style={[styles.statIcon, { backgroundColor: `${colors.warning}1a` }]}>
+              <Ionicons name="trending-up-outline" size={18} color={colors.warning} />
+            </View>
+          </View>
+          {loading ? (
+            <ActivityIndicator size="small" color={colors.warning} style={styles.statLoading} />
+          ) : (
+            <>
+              <Text style={styles.statValue}>{metrics?.dailyLogins ?? 0}</Text>
+              {resetCountdown ? (
+                <Text style={styles.resetLabel}>Resets in {resetCountdown}</Text>
+              ) : null}
+            </>
+          )}
+        </Card>
       </View>
 
       <SectionTitle>Recent Documents</SectionTitle>
@@ -160,6 +192,14 @@ export default function DashboardScreen() {
   );
 }
 
+function formatCountdown(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return `${hours}h ${String(minutes).padStart(2, '0')}m ${String(seconds).padStart(2, '0')}s`;
+}
+
 const createStyles = (c: Palette, dark: boolean) =>
   StyleSheet.create({
     errorBox: {
@@ -183,6 +223,44 @@ const createStyles = (c: Palette, dark: boolean) =>
       flexWrap: 'wrap',
       justifyContent: 'space-between',
       marginBottom: 12,
+    },
+    loginCard: {
+      flexBasis: '48%',
+      flexGrow: 1,
+      marginBottom: 12,
+    },
+    statTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+    },
+    statLabel: {
+      fontSize: 13,
+      color: c.textMuted,
+      fontWeight: '500',
+      flexShrink: 1,
+    },
+    statIcon: {
+      width: 32,
+      height: 32,
+      borderRadius: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    statValue: {
+      marginTop: 10,
+      fontSize: 26,
+      fontWeight: '700',
+      color: c.text,
+    },
+    statLoading: {
+      marginTop: 14,
+    },
+    resetLabel: {
+      marginTop: 6,
+      fontSize: 11,
+      fontWeight: '600',
+      color: c.warning,
     },
     docRow: {
       flexDirection: 'row',

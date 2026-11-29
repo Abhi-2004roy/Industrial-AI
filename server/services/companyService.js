@@ -1,7 +1,12 @@
 import crypto from 'crypto';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import CompanyRepository from '../repositories/CompanyRepository.js';
 import UserRepository from '../repositories/UserRepository.js';
-import { sanitizeUserForResponse } from '../utils/filePaths.js';
+import Document from '../models/Document.js';
+import User from '../models/User.js';
+import config from '../config/index.js';
+import { sanitizeUserForResponse, deleteLocalUploadFile } from '../utils/filePaths.js';
 import {
   AppError,
   BadRequestError,
@@ -9,6 +14,10 @@ import {
   NotFoundError,
   TooManyRequestsError,
 } from '../utils/index.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const uploadsDir = path.resolve(__dirname, '..', config.uploadPath);
 
 // Unambiguous alphabet: excludes 0/O and 1/I to avoid transcription mistakes.
 const INVITE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -160,6 +169,77 @@ export async function cancelJoinRequest(user) {
   return loadSanitizedUser(user._id);
 }
 
+/**
+ * Permanently delete the caller's company (CEO only).
+ *
+ * Always removes every document (DB rows + local files). Then:
+ * - `deleteAccounts === true`  → also delete every user of the company (files too).
+ * - `deleteAccounts === false` → kick the other members (company:null, KICKED) and
+ *   reset the CEO to a company-less NONE user, keeping all accounts intact.
+ */
+export async function deleteCompany(user, confirmName, deleteAccounts) {
+  const company = await CompanyRepository.findById(user.company);
+  if (!company) {
+    throw new NotFoundError('Company not found');
+  }
+
+  const provided = String(confirmName || '').trim().toLowerCase();
+  const expected = String(company.name || '').trim().toLowerCase();
+  if (!provided || provided !== expected) {
+    throw new BadRequestError('Company name does not match. Please type the exact company name to confirm.');
+  }
+
+  // 1. Remove every document + its local file for this company.
+  const documents = await Document.find({ company: company._id }).select('fileName filePath');
+  for (const doc of documents) {
+    deleteLocalUploadFile(doc.fileName || doc.filePath, uploadsDir);
+  }
+  await Document.deleteMany({ company: company._id });
+
+  // 2a. Also delete all accounts (and their avatar files).
+  if (deleteAccounts === true) {
+    const members = await User.find({ company: company._id }).select('avatar');
+    for (const member of members) {
+      deleteLocalUploadFile(member.avatar, uploadsDir);
+    }
+    await User.deleteMany({ company: company._id });
+    await CompanyRepository.deleteById(company._id);
+    return { deletedAccounts: true };
+  }
+
+  // 2b. Keep the accounts: kick the other members, reset the CEO to NONE.
+  await User.updateMany(
+    { company: company._id, _id: { $ne: user._id } },
+    {
+      $set: {
+        company: null,
+        role: 'EMPLOYEE',
+        approvalStatus: 'KICKED',
+        statusMessage: `The company "${company.name}" was deleted by the CEO.`,
+        statusUpdatedBy: `CEO (${user.name})`,
+      },
+    }
+  );
+
+  await User.updateMany(
+    { _id: user._id },
+    {
+      $set: {
+        company: null,
+        role: 'EMPLOYEE',
+        approvalStatus: 'NONE',
+        statusMessage: '',
+        statusUpdatedBy: '',
+      },
+    }
+  );
+
+  await CompanyRepository.deleteById(company._id);
+
+  const populatedCeo = await UserRepository.findByIdWithCompany(user._id);
+  return { deletedAccounts: false, user: sanitizeUserForResponse(populatedCeo) };
+}
+
 export default {
   generateInviteCode,
   countRecentJoinAttempts,
@@ -169,4 +249,5 @@ export default {
   createCompanyForUser,
   joinCompanyByCode,
   cancelJoinRequest,
+  deleteCompany,
 };

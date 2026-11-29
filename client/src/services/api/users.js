@@ -1,56 +1,31 @@
-import { delay } from './client'
-import { mockUsers } from '@/constants/mockData'
+import apiClient from './client'
 
-let users = [...mockUsers]
-
-export async function getUsers(params = {}) {
-  await delay(500)
-  let filtered = [...users]
-
-  if (params.search) {
-    const q = params.search.toLowerCase()
-    filtered = filtered.filter(
-      (u) =>
-        u.name.toLowerCase().includes(q) ||
-        u.email.toLowerCase().includes(q) ||
-        u.department.toLowerCase().includes(q)
-    )
-  }
-
-  if (params.role) {
-    filtered = filtered.filter((u) => u.role === params.role)
-  }
-
-  return { data: filtered, total: filtered.length }
+/**
+ * GET /users
+ * Approved members of the caller's company, sorted CEO → CFO → MANAGER → EMPLOYEE.
+ * @returns {Promise<{ company: { _id: string, name: string, inviteCode?: string } | null, users: Array }>}
+ */
+export async function getCompanyUsers() {
+  const response = await apiClient.get('/users')
+  return response.data.data
 }
 
-export async function getUserById(id) {
-  await delay(300)
-  const user = users.find((u) => u.id === id)
-  if (!user) throw new Error('User not found')
-  return user
+/**
+ * PATCH /users/:userId/role
+ * CEO may assign CFO/MANAGER/EMPLOYEE; CFO may assign MANAGER/EMPLOYEE.
+ * Errors: 409 when a role cap (1 CFO · 2 MANAGERs) is exceeded.
+ */
+export async function updateUserRole(userId, role) {
+  const response = await apiClient.patch(`/users/${userId}/role`, { role })
+  return response.data.data
 }
 
-export async function updateUser(id, data) {
-  await delay(500)
-  users = users.map((u) => (u.id === id ? { ...u, ...data } : u))
-  return users.find((u) => u.id === id)
-}
-
-export async function deleteUser(id) {
-  await delay(400)
-  users = users.filter((u) => u.id !== id)
-  return { message: 'User removed' }
-}
-
-export async function inviteUser(data) {
-  await delay(600)
-  const newUser = {
-    id: String(Date.now()),
-    ...data,
-    status: 'active',
-    lastActive: new Date().toISOString(),
-  }
-  users.push(newUser)
-  return newUser
+/**
+ * POST /users/:userId/kick
+ * `message` is required (trimmed, min 3 chars). Returns the kicked user with
+ * `approvalStatus: 'KICKED'`.
+ */
+export async function kickUser(userId, message) {
+  const response = await apiClient.post(`/users/${userId}/kick`, { message })
+  return response.data.data
 }

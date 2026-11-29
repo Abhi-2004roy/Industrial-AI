@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { useAuthContext } from '@/context/AuthContext'
 
@@ -13,14 +14,39 @@ export default function Signup() {
   const { signup } = useAuthContext()
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [mode, setMode] = useState('join')
+  const [inviteCode, setInviteCode] = useState('')
+  const [companyName, setCompanyName] = useState('')
   const { register, handleSubmit, formState: { errors }, watch } = useForm()
   const password = watch('password')
 
   const onSubmit = async (data) => {
     setError('')
+
+    if (mode === 'join' && !inviteCode.trim()) {
+      setError('Invite code is required')
+      return
+    }
+    if (mode === 'create' && !companyName.trim()) {
+      setError('Company name is required')
+      return
+    }
+
     setLoading(true)
     try {
-      await signup(data)
+      const payload = {
+        name: data.name,
+        email: data.email.trim(),
+        password: data.password,
+        mode,
+      }
+      if (mode === 'join') {
+        payload.inviteCode = inviteCode.trim().toUpperCase()
+      } else {
+        payload.companyName = companyName.trim()
+      }
+
+      await signup(payload)
       navigate('/dashboard')
     } catch (err) {
       setError(err.message || 'Signup failed')
@@ -45,7 +71,7 @@ export default function Signup() {
               </div>
             </div>
             <CardTitle className="text-2xl">Create Account</CardTitle>
-            <CardDescription>Start managing your industrial documents today</CardDescription>
+            <CardDescription>Join your company or create a new one</CardDescription>
           </CardHeader>
           <CardContent>
             <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
@@ -113,6 +139,43 @@ export default function Signup() {
                   <p className="text-sm text-destructive">{errors.confirmPassword.message}</p>
                 )}
               </div>
+
+              <Tabs value={mode} onValueChange={setMode}>
+                <TabsList className="grid w-full grid-cols-2">
+                  <TabsTrigger value="join">Join with Code</TabsTrigger>
+                  <TabsTrigger value="create">Create Company</TabsTrigger>
+                </TabsList>
+
+                <TabsContent value="join" className="space-y-2">
+                  <Label htmlFor="inviteCode">Company Invite Code</Label>
+                  <Input
+                    id="inviteCode"
+                    type="text"
+                    placeholder="IAI-XXXXXX"
+                    value={inviteCode}
+                    onChange={(e) => setInviteCode(e.target.value.toUpperCase())}
+                    autoComplete="off"
+                  />
+                  <p className="text-xs text-muted">
+                    Ask your company admin for the invite code. Your request will need their approval.
+                  </p>
+                </TabsContent>
+
+                <TabsContent value="create" className="space-y-2">
+                  <Label htmlFor="companyName">Company Name</Label>
+                  <Input
+                    id="companyName"
+                    type="text"
+                    placeholder="Acme Industrial Ltd."
+                    value={companyName}
+                    onChange={(e) => setCompanyName(e.target.value)}
+                  />
+                  <p className="text-xs text-muted">
+                    You will become the CEO and receive an invite code to add your team.
+                  </p>
+                </TabsContent>
+              </Tabs>
+
               <Button type="submit" className="w-full" disabled={loading}>
                 {loading ? 'Creating account...' : 'Sign Up'}
               </Button>
@@ -134,4 +197,3 @@ export default function Signup() {
     </div>
   )
 }
-

@@ -15,8 +15,8 @@ import {
   UIManager,
   View,
 } from 'react-native';
-import Animated from 'react-native-reanimated';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import Animated, { useAnimatedStyle } from 'react-native-reanimated';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { ServerWakeBanner } from '@/components/ServerWakeBanner';
 import type { Palette } from '@/constants/theme';
@@ -39,13 +39,24 @@ export default function AiChatScreen() {
   const listRef = useRef<FlatList<ChatMessage>>(null);
   const { colors } = useTheme();
   const styles = useMemo(() => createStyles(colors), [colors]);
+  const insets = useSafeAreaInsets();
   const [documents, setDocuments] = useState<ApiDocument[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [input, setInput] = useState('');
   const [sending, setSending] = useState(false);
   // Smooth keyboard-driven lift so the input bar + send button glide above the keyboard.
-  const { paddingStyle } = useAnimatedKeyboardHeight(16);
+  // The 16dp is kept as a breathing gap above the keyboard while it is open.
+  const { height: keyboardHeight, paddingStyle } = useAnimatedKeyboardHeight(16);
+
+  // Total clearance wanted beneath the composer when the keyboard is CLOSED, so the
+  // input clears Android's classic 3-button navigation bar (~48dp) — the container
+  // already supplies the 16dp keyboard gap, so the composer only needs the remainder.
+  const closedBottomClearance = Math.max(insets.bottom, 20) + 16;
+  const composerClearanceStyle = useAnimatedStyle(() => ({
+    // Shrinks to 0 as the Reanimated keyboard lift takes over → never double-adds space.
+    paddingBottom: Math.max(0, closedBottomClearance - 16 - keyboardHeight.value),
+  }));
 
   const loadDocuments = useCallback(async () => {
     try {
@@ -196,7 +207,15 @@ export default function AiChatScreen() {
             }
           />
 
-          <View style={styles.inputRow}>
+          {!selectedId && (
+            <Text style={styles.composerHint}>
+              {documents.length === 0
+                ? 'Upload a document first to enable the assistant.'
+                : 'Select a document above to enable sending.'}
+            </Text>
+          )}
+
+          <Animated.View style={[styles.inputRow, composerClearanceStyle]}>
             <TextInput
               value={input}
               onChangeText={setInput}
@@ -216,7 +235,7 @@ export default function AiChatScreen() {
               ]}>
               <Ionicons name="send" size={18} color="#ffffff" />
             </Pressable>
-          </View>
+          </Animated.View>
         </Animated.View>
       </View>
     </SafeAreaView>
@@ -346,17 +365,23 @@ const createStyles = (c: Palette) =>
       alignItems: 'flex-end',
       gap: 8,
     },
+    composerHint: {
+      fontSize: 12,
+      color: c.textMuted,
+      paddingHorizontal: 2,
+    },
     input: {
       flex: 1,
       maxHeight: 120,
       backgroundColor: c.surface,
       borderWidth: StyleSheet.hairlineWidth,
       borderColor: c.border,
-      borderRadius: 12,
+      borderRadius: 20,
       paddingHorizontal: 14,
       paddingVertical: 12,
       fontSize: 15,
       color: c.text,
+      marginBottom:15,
     },
     sendButton: {
       width: 46,
@@ -365,6 +390,7 @@ const createStyles = (c: Palette) =>
       backgroundColor: c.primary,
       alignItems: 'center',
       justifyContent: 'center',
+      marginBottom:15,
     },
     sendButtonDisabled: {
       opacity: 0.5,

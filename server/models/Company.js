@@ -28,6 +28,17 @@ const companySchema = new mongoose.Schema(
       ref: 'User',
       default: null,
     },
+    // Company-scoped daily login counter. `dailyLoginWindowKey` holds the IST
+    // day (YYYY-MM-DD) the count belongs to; a mismatch means the window has
+    // rolled over and the counter should be reset lazily on next read/write.
+    dailyLoginCount: {
+      type: Number,
+      default: 0,
+    },
+    dailyLoginWindowKey: {
+      type: String,
+      default: '',
+    },
   },
   {
     timestamps: true,

@@ -48,11 +48,22 @@ export function AuthProvider({ children }) {
   }, [])
 
   const logout = useCallback(async () => {
-    await authApi.logout()
+    try {
+      await authApi.logout()
+    } catch {
+      // Ignore network/logout errors — always clear the local session.
+    }
     localStorage.removeItem(STORAGE_KEYS.TOKEN)
     localStorage.removeItem(STORAGE_KEYS.USER)
     setToken(null)
     setUser(null)
+  }, [])
+
+  const refreshUser = useCallback(async () => {
+    const currentUser = await authApi.getCurrentUser()
+    localStorage.setItem(STORAGE_KEYS.USER, JSON.stringify(currentUser))
+    setUser(currentUser)
+    return currentUser
   }, [])
 
   const updateUser = useCallback((data) => {
@@ -67,12 +78,14 @@ export function AuthProvider({ children }) {
       token,
       loading,
       isAuthenticated: !!token,
+      isApproved: user?.approvalStatus === 'APPROVED',
       login,
       signup,
       logout,
+      refreshUser,
       updateUser,
     }),
-    [user, token, loading, login, signup, logout, updateUser]
+    [user, token, loading, login, signup, logout, refreshUser, updateUser]
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

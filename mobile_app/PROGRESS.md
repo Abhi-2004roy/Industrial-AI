@@ -679,3 +679,100 @@ Modified/added files: `app/(drawer)/_layout.tsx`, `app/(drawer)/documents.tsx`, 
 **Fix:** updated `mobile_app/.env` → `EXPO_PUBLIC_API_URL=http://10.140.118.196:5000/api/v1` (matches the current Wi-Fi IPv4) and hardened the toast wrapper. Changed files: `mobile_app/.env`, `mobile_app/components/ui/TopToastBanner.tsx`.
 **Verification:** `npx tsc --noEmit` → exit 0; `npx expo lint` → exit 0 (logs confirm `env: export EXPO_PUBLIC_API_URL`).
 **Action required:** restart Metro with a cleared cache so the new `.env` value is re-inlined → `npx expo start -c`.
+
+---
+
+### R4-P2-Step 5 — Company-Scoped Daily Login Counter + Dashboard Timer — [x] Done
+
+Replaced the old (all-time, cross-company) login metric with a **company-scoped daily counter** that starts at 0 for every new company and resets lazily at **00:01:00 IST**. No `node-cron` / in-memory `setInterval` on the server — the reset is applied on the next read/write, so it survives Render free-tier sleeps.
+
+**`server/utils/dailyWindow.js` (new)** — `getDailyLoginWindowKey(now)` shifts `now` to Asia/Kolkata (UTC+5:30), subtracts 1 minute (so the day rolls at exactly 00:01 IST) and returns `YYYY-MM-DD`; `getNextResetTimestamp(now)` returns the ISO instant of the upcoming 00:01 IST boundary.
+
+**`server/models/Company.js`** — added `dailyLoginCount: { type: Number, default: 0 }` and `dailyLoginWindowKey: { type: String, default: '' }`.
+
+**`server/services/authService.js` (`login`)** — only when the user has a `company` **and** `approvalStatus === 'APPROVED'`: if `company.dailyLoginWindowKey !== currentKey` set `dailyLoginCount = 1` + new key, else increment by 1. The old global counter is no longer incremented anywhere.
+
+**`server/services/analyticsService.js` (`getMetrics`)** — dropped the `ActivityLog` all-time aggregate; now loads `Company.findById` and, if `dailyLoginWindowKey !== currentKey`, persists the lazy reset `{ dailyLoginCount: 0, dailyLoginWindowKey: currentKey }`. Returns `dailyLogins`, keeps every legacy key, and adds `nextResetAt` (`totalLogins` now mirrors the company daily count for Dashboard compatibility).
+
+**`mobile_app/services/api.ts`** — `AnalyticsMetrics` gained optional `dailyLogins?: number` and `nextResetAt?: string`.
+
+**`mobile_app/app/(drawer)/index.tsx`** — the login card is now "Daily Logins" showing `metrics.dailyLogins`, with a compact `Resets in Xh YYm ZZs` countdown driven by a 1s `useEffect` interval (cleared on unmount). When the countdown hits `00:00:00` it fires a fresh `load()` for the new window.
+
+**Exact `GET /api/v1/analytics/metrics` response shape** (captured from a live run — fresh company, then after 2 logins):
+
+```json
+{
+  "success": true,
+  "data": {
+    "totalLogins": 0,       // mirrors dailyLogins (kept for the Dashboard)
+    "dailyLogins": 0,       // company-scoped; 0 for a brand-new company
+    "activeUsers": 1,
+    "totalDocuments": 0,
+    "uploadsToday": 0,
+    "viewsThisWeek": 0,
+    "nextResetAt": "2026-11-26T18:31:00.000Z"   // = 2026-11-27T00:01:00+05:30 (00:01 IST)
+  }
+}
+```
+
+After two company logins the same call returned `"totalLogins": 2, "dailyLogins": 2` (same `nextResetAt`).
+
+**Verification:** `node --check` on `dailyWindow.js`, `Company.js`, `authService.js`, `analyticsService.js` → all exit 0; `npx tsc --noEmit` in `mobile_app/` → exit 0. Live round-trip against the local server confirmed the counter increments only for approved company members and resets lazily. `client/`, `users.tsx`, `notifications.tsx`, `settings.tsx`, and all RBAC/invite-code/kick logic untouched.
+
+Changed files: `server/utils/dailyWindow.js` (new), `server/models/Company.js`, `server/services/authService.js`, `server/services/analyticsService.js`, `mobile_app/services/api.ts`, `mobile_app/app/(drawer)/index.tsx`.
+
+---
+
+## Round 5 — Delete Account & CEO-only Delete Company
+
+Adds self-service account deletion (any approvalStatus) and CEO-only permanent
+company deletion across `server/`, `mobile_app/` and `client/`. No RBAC/invite-code/
+daily-login-reset/Dark Mode/Reanimated keyboard spacer/TopToastBanner/AI-chat logic
+was touched; no new native libraries (Expo Go / EAS compatible).
+
+### Backend (`server/`)
+- **`utils/filePaths.js`** — new `deleteLocalUploadFile(storedPath, uploadsDir)`; best-effort
+  `unlink` that never throws (ignores ENOENT/permission errors). Added `fs` import.
+- **`DELETE /api/v1/auth/account`** (`services/authService.js#deleteAccount`,
+  `controllers/authController.js#deleteAccount`, `routes/auth.js`) — `protect` only (any
+  approvalStatus). If `role === 'CEO' && approvalStatus === 'APPROVED' && company` →
+  `400 "As CEO, please use Delete Company in Settings to delete your company first."`.
+  Otherwise removes the local avatar file, `UserRepository.deleteById`, clears auth cookies and
+  returns `200 { success: true, message: 'Account deleted permanently.' }`.
+- **`DELETE /api/v1/companies/current`** (`services/companyService.js#deleteCompany`,
+  `controllers/companyController.js#deleteCompany`, `routes/companies.js` with
+  `requireApproved + requireRoles('CEO')`) — body `{ confirmName, deleteAccounts }`.
+  `CompanyRepository.findById(req.user.company)`; `400` on name mismatch. Unlinks every
+  `Document` file, then `Document.deleteMany`. Then:
+  - `deleteAccounts === true` → unlink member avatars, `User.deleteMany({ company })`, delete
+    `Company` → `200 { success: true, deletedAccounts: true }` (cookies cleared).
+  - `deleteAccounts === false` → `User.updateMany` others → `{ company: null, role:'EMPLOYEE',
+    approvalStatus:'KICKED', statusMessage: 'The company "<name>" was deleted by the CEO.',
+    statusUpdatedBy: 'CEO (<name>)' }`; CEO → `{ company: null, role:'EMPLOYEE',
+    approvalStatus:'NONE', statusMessage:'', statusUpdatedBy:'' }`; delete `Company` →
+    `200 { success: true, deletedAccounts: false, data: { user: <sanitized CEO> } }`.
+
+### Mobile (`mobile_app/`)
+- **`services/api.ts`** — `authApi.deleteAccount()` (DELETE `/auth/account`);
+  `companiesApi.deleteCompany(confirmName, deleteAccounts)` → `{ deletedAccounts, user? }`.
+- **`app/(drawer)/settings.tsx`** — Delete Account button opens a theme-aware `Modal`; for a CEO
+  it explains to use Delete Company instead. Non-CEO confirm → `authApi.deleteAccount()` →
+  `signOut()` (root `Stack.Protected` guard redirects to `/login`). New CEO-only **Danger Zone**
+  card adds a Delete Company modal with a company-name `TextInput` (Confirm disabled until it
+  matches) + an unticked-by-default checkbox "Also permanently delete all company accounts
+  (including mine)" with helper text → on success `signOut()` (true) or `refreshUser()` → NONE
+  gate (false).
+
+### Web (`client/`)
+- **`services/api/auth.js`** — `deleteAccount()`; **`services/api/companies.js`** —
+  `deleteCompany(confirmName, deleteAccounts)` (axios `delete` with `{ data }`).
+- **`pages/Settings/Settings.jsx`** — matching Delete Account modal (with CEO blocking text) and
+  CEO-only Danger Zone + Delete Company modal with the same checkbox/helper text; success →
+  `logout()` + `navigate('/login')` (true) or `refreshUser()` (false).
+
+### Verification
+- `node --check` on all 7 modified `server/` files → exit 0.
+- `npx tsc --noEmit` in `mobile_app/` → exit 0 (0 errors).
+- `npm run build` in `client/` → exit 0 (`✓ built`).
+- **Deploy note:** the new backend endpoints require a Render redeploy to take effect live.
+

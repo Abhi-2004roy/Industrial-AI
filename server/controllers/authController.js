@@ -72,6 +72,27 @@ export const logout = async (req, res, next) => {
   }
 };
 
+/**
+ * DELETE /auth/account — permanently delete the caller's own account.
+ * Allowed for ANY approvalStatus, except an approved CEO who must delete their
+ * company first (handled in `authService.deleteAccount` → HTTP 400).
+ */
+export const deleteAccount = async (req, res, next) => {
+  try {
+    await authService.deleteAccount(req.user);
+
+    res.cookie('accessToken', '', { expires: new Date(0), httpOnly: true });
+    res.cookie('refreshToken', '', { expires: new Date(0), httpOnly: true, path: '/api/v1/auth/refresh-token' });
+
+    res.status(200).json({
+      success: true,
+      message: 'Account deleted permanently.',
+    });
+  } catch (err) {
+    next(err);
+  }
+};
+
 export const refreshToken = async (req, res, next) => {
   try {
     const { refreshToken } = req.cookies;
@@ -176,6 +197,7 @@ export default {
   register,
   login,
   logout,
+  deleteAccount,
   refreshToken,
   getCurrentUser,
   updateProfile,

@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { useAuthContext } from '@/context/AuthContext'
 import { useThemeContext } from '@/context/ThemeContext'
 import { ThemeToggle } from '@/components/common/ThemeToggle'
+import { roleBadgeClass } from '@/constants/roles'
 
 export function Navbar() {
   const { user, logout } = useAuthContext()
@@ -70,8 +71,15 @@ export function Navbar() {
         <div className="flex items-center gap-3">
           <div className="text-right hidden sm:block">
             <p className="text-sm font-medium">{user?.name}</p>
-            <p className="text-xs text-muted">{user?.role}</p>
+            {user?.company?.name && (
+              <p className="text-xs text-muted">{user.company.name}</p>
+            )}
           </div>
+          {user?.role && (
+            <span className={`hidden sm:inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold ${roleBadgeClass(user.role)}`}>
+              {user.role}
+            </span>
+          )}
           <Button variant="ghost" size="icon" onClick={logout}>
             <LogOut className="w-5 h-5" />
           </Button>

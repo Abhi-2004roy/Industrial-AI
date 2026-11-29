@@ -32,8 +32,41 @@ export const create = async (req, res, next) => {
   }
 }
 
+/**
+ * DELETE /companies/current — CEO-only permanent company deletion.
+ * Body: `{ confirmName, deleteAccounts }`.
+ */
+export const deleteCompany = async (req, res, next) => {
+  try {
+    const result = await companyService.deleteCompany(
+      req.user,
+      req.body.confirmName,
+      req.body.deleteAccounts
+    )
+
+    if (result.deletedAccounts) {
+      res.cookie('accessToken', '', { expires: new Date(0), httpOnly: true })
+      res.cookie('refreshToken', '', {
+        expires: new Date(0),
+        httpOnly: true,
+        path: '/api/v1/auth/refresh-token',
+      })
+      return res.status(200).json({ success: true, deletedAccounts: true })
+    }
+
+    return res.status(200).json({
+      success: true,
+      deletedAccounts: false,
+      data: { user: result.user },
+    })
+  } catch (err) {
+    next(err)
+  }
+}
+
 export default {
   cancelRequest,
   joinByCode,
   create,
+  deleteCompany,
 }

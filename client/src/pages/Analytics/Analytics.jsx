@@ -19,6 +19,9 @@ import { Button } from '@/components/ui/button'
 import { BarChart3, FileText, Users, TrendingUp, Upload, FileUp } from 'lucide-react'
 import { useAnalyticsMetrics, useAnalyzeDocument } from '@/hooks/useAnalytics'
 import { useThemeContext } from '@/context/ThemeContext'
+import { useAuthContext } from '@/context/AuthContext'
+import { canViewAnalytics } from '@/constants/roles'
+import { RestrictedAccess } from '@/components/common/RestrictedAccess'
 
 const PIE_COLORS = ['#ef4444', '#22c55e', '#3b82f6', '#f59e0b']
 
@@ -26,6 +29,7 @@ export default function Analytics() {
   const { data: metrics, isLoading: metricsLoading } = useAnalyticsMetrics()
   const analyzeMutation = useAnalyzeDocument()
   const { isDark } = useThemeContext()
+  const { user } = useAuthContext()
 
   const [file, setFile] = useState(null)
   const [isDragging, setIsDragging] = useState(false)
@@ -59,6 +63,12 @@ export default function Analytics() {
     const droppedFile = e.dataTransfer.files?.[0]
     handleFileSelect(droppedFile)
   }, [])
+
+  if (!canViewAnalytics(user?.role)) {
+    return (
+      <RestrictedAccess message="Analytics is available to CEO and CFO roles only. Contact your CEO if you need access." />
+    )
+  }
 
   const handleUploadAndExtract = async () => {
     if (!file) {

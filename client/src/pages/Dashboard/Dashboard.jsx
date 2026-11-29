@@ -1,3 +1,4 @@
+import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { FileText, Upload, Users, TrendingUp } from 'lucide-react'
@@ -11,6 +12,24 @@ export default function Dashboard() {
   const { data: metrics, isLoading: metricsLoading } = useAnalyticsMetrics()
   const docs = data?.data || mockDocuments
   const { isDark } = useThemeContext()
+
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(id)
+  }, [])
+
+  const loginResetCountdown = useMemo(() => {
+    if (!metrics?.nextResetAt) return ''
+    const diff = new Date(metrics.nextResetAt).getTime() - now
+    if (Number.isNaN(diff) || diff <= 0) return '00:00:00'
+    const totalSeconds = Math.floor(diff / 1000)
+    const hours = String(Math.floor(totalSeconds / 3600)).padStart(2, '0')
+    const minutes = String(Math.floor((totalSeconds % 3600) / 60)).padStart(2, '0')
+    const seconds = String(totalSeconds % 60).padStart(2, '0')
+    return `${hours}:${minutes}:${seconds}`
+  }, [metrics?.nextResetAt, now])
 
   const stats = [
     {
@@ -35,11 +54,12 @@ export default function Dashboard() {
       bgColor: 'bg-accent/10'
     },
     {
-      title: 'Total Logins',
-      value: metrics?.totalLogins ?? 0,
+      title: "Today's Logins",
+      value: metrics?.dailyLogins ?? 0,
       icon: TrendingUp,
       color: 'text-warning',
-      bgColor: 'bg-warning/10'
+      bgColor: 'bg-warning/10',
+      subtitle: loginResetCountdown ? `Resets in ${loginResetCountdown}` : ''
     }
   ]
 
@@ -79,6 +99,11 @@ export default function Dashboard() {
                 <div className={`text-3xl font-bold ${isDark ? 'text-white' : ''}`}>
                   {metricsLoading ? '...' : stat.value}
                 </div>
+                {stat.subtitle && (
+                  <p className={`mt-1 text-xs font-mono ${isDark ? 'text-slate-400' : 'text-muted'}`}>
+                    {stat.subtitle}
+                  </p>
+                )}
               </CardContent>
             </Card>
           </motion.div>

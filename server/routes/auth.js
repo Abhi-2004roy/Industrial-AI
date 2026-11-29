@@ -59,6 +59,9 @@ router.put(
 
 router.post('/logout', authController.logout);
 
+// Permanently delete the caller's own account (any approvalStatus).
+router.delete('/account', authController.deleteAccount);
+
 router.post(
   '/request-verification',
   logActivity({ action: 'request_email_verification' }),

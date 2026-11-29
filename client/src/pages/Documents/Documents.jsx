@@ -5,7 +5,9 @@ import { Button } from '@/components/ui/button'
 import { FileText, Plus, Trash2 } from 'lucide-react'
 import { useDocuments, useDeleteDocument } from '@/hooks/useDocuments'
 import { useThemeContext } from '@/context/ThemeContext'
+import { useAuthContext } from '@/context/AuthContext'
 import { getFileUrl } from '@/utils/fileUrl'
+import { canUploadDocuments } from '@/constants/roles'
 import { useState } from 'react'
 import {
   Dialog,
@@ -34,6 +36,8 @@ export default function Documents() {
       })
     : allDocs
   const { isDark } = useThemeContext()
+  const { user } = useAuthContext()
+  const canManageDocuments = canUploadDocuments(user?.role)
   const deleteDocumentMutation = useDeleteDocument()
   const [docToDelete, setDocToDelete] = useState(null)
 
@@ -60,12 +64,14 @@ export default function Documents() {
               : 'Manage and organize your industrial documents'}
           </p>
         </div>
-        <Link to="/dashboard/upload">
-          <Button>
-            <Plus className="w-4 h-4 mr-2" />
-            Upload Document
-          </Button>
-        </Link>
+        {canManageDocuments && (
+          <Link to="/dashboard/upload">
+            <Button>
+              <Plus className="w-4 h-4 mr-2" />
+              Upload Document
+            </Button>
+          </Link>
+        )}
       </div>
 
       {isLoading ? (
@@ -108,19 +114,21 @@ export default function Documents() {
                       <Link to={`/dashboard/document/${doc._id || doc.id}`}>
                         <CardTitle className={`truncate ${isDark ? 'text-white' : ''}`}>{doc.title}</CardTitle>
                       </Link>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="icon"
-                        className="text-destructive hover:text-destructive hover:bg-destructive/10"
-                        onClick={(e) => {
-                          e.preventDefault()
-                          e.stopPropagation()
-                          setDocToDelete(doc)
-                        }}
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </Button>
+                      {canManageDocuments && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="text-destructive hover:text-destructive hover:bg-destructive/10"
+                          onClick={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            setDocToDelete(doc)
+                          }}
+                        >
+                          <Trash2 className="w-4 h-4" />
+                        </Button>
+                      )}
                     </div>
                     <p className={`text-sm mt-1 ${isDark ? 'text-slate-400' : 'text-muted'}`}>{doc.category}</p>
                   </div>

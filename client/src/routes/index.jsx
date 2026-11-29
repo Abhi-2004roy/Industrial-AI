@@ -9,6 +9,7 @@ import Landing from '@/pages/Landing/Landing'
 import Login from '@/pages/Authentication/Login'
 import Signup from '@/pages/Authentication/Signup'
 import ForgotPassword from '@/pages/Authentication/ForgotPassword'
+import PendingApproval from '@/pages/Authentication/PendingApproval'
 import Dashboard from '@/pages/Dashboard/Dashboard'
 import Documents from '@/pages/Documents/Documents'
 import UploadDocument from '@/pages/Documents/Upload'
@@ -20,37 +21,54 @@ import Notifications from '@/pages/Notifications/Notifications'
 import UserManagement from '@/pages/UserManagement/UserManagement'
 import AIChat from '@/pages/AIChat'
 
-function ProtectedRoute({ children }) {
-  const { isAuthenticated, loading } = useAuthContext()
+function RouteSpinner() {
+  return (
+    <div className="min-h-screen flex items-center justify-center">
+      <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
+    </div>
+  )
+}
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
-      </div>
-    )
-  }
+function ProtectedRoute({ children }) {
+  const { isAuthenticated, isApproved, loading } = useAuthContext()
+
+  if (loading) return <RouteSpinner />
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />
+  }
+
+  // Any authenticated user who is not APPROVED is locked onto the gate screen.
+  if (!isApproved) {
+    return <Navigate to="/pending-approval" replace />
+  }
+
+  return children
+}
+
+function ApprovalGateRoute({ children }) {
+  const { isAuthenticated, isApproved, loading } = useAuthContext()
+
+  if (loading) return <RouteSpinner />
+
+  if (!isAuthenticated) {
+    return <Navigate to="/login" replace />
+  }
+
+  if (isApproved) {
+    return <Navigate to="/dashboard" replace />
   }
 
   return children
 }
 
 function PublicRoute({ children }) {
-  const { isAuthenticated, loading } = useAuthContext()
+  const { isAuthenticated, isApproved, loading } = useAuthContext()
 
-  if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin" />
-      </div>
-    )
-  }
+  if (loading) return <RouteSpinner />
 
   if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />
+    return <Navigate to={isApproved ? '/dashboard' : '/pending-approval'} replace />
   }
 
   return children
@@ -93,6 +111,14 @@ export const router = createBrowserRouter([
         )
       }
     ]
+  },
+  {
+    path: '/pending-approval',
+    element: (
+      <ApprovalGateRoute>
+        <PendingApproval />
+      </ApprovalGateRoute>
+    )
   },
   {
     element: (

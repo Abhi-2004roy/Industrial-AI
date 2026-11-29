@@ -3,8 +3,10 @@ import mongoose from 'mongoose'
 import ActivityLog from '../models/ActivityLog.js'
 import User from '../models/User.js'
 import Document from '../models/Document.js'
+import Company from '../models/Company.js'
 import config from '../config/index.js'
 import { BadRequestError, InternalServerError, ServiceUnavailableError } from '../utils/index.js'
+import { getDailyLoginWindowKey, getNextResetTimestamp } from '../utils/dailyWindow.js'
 
 const groq = new Groq({ apiKey: config.groq.apiKey })
 
@@ -95,37 +97,44 @@ export async function getMetrics(companyId) {
   const startOfToday = new Date()
   startOfToday.setHours(0, 0, 0, 0)
 
-  const [totalLogins, activeUsers, totalDocuments, uploadsToday, viewsThisWeek] =
-    await Promise.all([
-      // Auth activity is attributed through the user's company membership.
-      ActivityLog.aggregate([
-        { $match: { action: { $in: ['login', 'register'] } } },
-        {
-          $lookup: {
-            from: 'users',
-            localField: 'user',
-            foreignField: '_id',
-            as: 'companyUser',
-          },
-        },
-        { $match: { 'companyUser.company': companyObjectId } },
-        { $count: 'total' },
-      ]).then((result) => result[0]?.total || 0),
-      User.countDocuments({ company: companyObjectId }),
-      Document.countDocuments({ company: companyObjectId }),
-      Document.countDocuments({ company: companyObjectId, createdAt: { $gte: startOfToday } }),
-      Document.aggregate([
-        { $match: { company: companyObjectId } },
-        { $group: { _id: null, total: { $sum: '$views' } } },
-      ]).then((result) => result[0]?.total || 0),
-    ])
+  const [activeUsers, totalDocuments, uploadsToday, viewsThisWeek] = await Promise.all([
+    User.countDocuments({ company: companyObjectId }),
+    Document.countDocuments({ company: companyObjectId }),
+    Document.countDocuments({ company: companyObjectId, createdAt: { $gte: startOfToday } }),
+    Document.aggregate([
+      { $match: { company: companyObjectId } },
+      { $group: { _id: null, total: { $sum: '$views' } } },
+    ]).then((result) => result[0]?.total || 0),
+  ])
+
+  // Company-scoped daily login counter. If the stored window is stale (e.g. the
+  // server was asleep across the 00:01 IST boundary), lazily reset it to 0 and
+  // persist the new window — no cron job or in-memory timer required.
+  const currentKey = getDailyLoginWindowKey()
+  const company = await Company.findById(companyObjectId)
+  let dailyLogins = 0
+  if (company) {
+    if (company.dailyLoginWindowKey !== currentKey) {
+      await Company.findByIdAndUpdate(company._id, {
+        dailyLoginCount: 0,
+        dailyLoginWindowKey: currentKey,
+      })
+      dailyLogins = 0
+    } else {
+      dailyLogins = company.dailyLoginCount || 0
+    }
+  }
 
   return {
-    totalLogins,
+    // `totalLogins` is retained so the Dashboard keeps working; it now reflects
+    // the company-scoped daily count (starts at 0 for a brand-new company).
+    totalLogins: dailyLogins,
+    dailyLogins,
     activeUsers,
     totalDocuments,
     uploadsToday,
     viewsThisWeek,
+    nextResetAt: getNextResetTimestamp(),
   }
 }
 

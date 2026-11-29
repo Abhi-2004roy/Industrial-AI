@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { getFileUrl } from '@/utils/fileUrl'
 import { motion } from 'framer-motion'
@@ -12,20 +12,23 @@ import {
   Settings,
   User,
   Menu,
-  X,
-  Sparkles
+  Sparkles,
+  Building2,
+  Copy,
+  Check
 } from 'lucide-react'
 import { cn } from '@/utils/cn'
 import { useAuthContext } from '@/context/AuthContext'
 import { useThemeContext } from '@/context/ThemeContext'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { canUploadDocuments, canViewAnalytics, roleBadgeClass } from '@/constants/roles'
 
 const navItems = [
   { icon: LayoutDashboard, label: 'Dashboard', path: '/dashboard' },
   { icon: FileText, label: 'Documents', path: '/dashboard/documents' },
-  { icon: Upload, label: 'Upload', path: '/dashboard/upload' },
+  { icon: Upload, label: 'Upload', path: '/dashboard/upload', visible: (role) => canUploadDocuments(role) },
   { icon: Sparkles, label: 'AI Assistant', path: '/dashboard/ai-chat' },
-  { icon: BarChart3, label: 'Analytics', path: '/dashboard/analytics' },
+  { icon: BarChart3, label: 'Analytics', path: '/dashboard/analytics', visible: (role) => canViewAnalytics(role) },
   { icon: Bell, label: 'Notifications', path: '/dashboard/notifications' },
   { icon: Users, label: 'Users', path: '/dashboard/users' },
   { icon: Settings, label: 'Settings', path: '/dashboard/settings' },
@@ -33,7 +36,6 @@ const navItems = [
 ]
 
 export function Sidebar() {
-  const location = useLocation()
   const { user } = useAuthContext()
   const { isDark } = useThemeContext()
   const isMobile = useMediaQuery('(max-width: 1024px)')
@@ -86,6 +88,47 @@ export function Sidebar() {
   )
 }
 
+function InviteCodePill({ inviteCode, mutedClass }) {
+  const [copied, setCopied] = useState(false)
+
+  useEffect(() => {
+    if (!copied) return undefined
+    const timer = setTimeout(() => setCopied(false), 2000)
+    return () => clearTimeout(timer)
+  }, [copied])
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(inviteCode)
+      setCopied(true)
+    } catch {
+      setCopied(false)
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={handleCopy}
+      title="Copy invite code"
+      className={cn(
+        'flex w-full items-center justify-between gap-2 rounded-lg border border-border px-3 py-2 text-left transition-colors',
+        'hover:bg-primary/10'
+      )}
+    >
+      <span className="flex items-center gap-2 min-w-0">
+        <span className="text-xs uppercase tracking-wider text-gray-400">Invite Code</span>
+        <span className={`font-mono text-sm font-semibold ${mutedClass}`}>{inviteCode}</span>
+      </span>
+      {copied ? (
+        <Check className="w-4 h-4 text-success flex-shrink-0" />
+      ) : (
+        <Copy className="w-4 h-4 opacity-70 flex-shrink-0" />
+      )}
+    </button>
+  )
+}
+
 function SidebarContent({ onClose }) {
   const location = useLocation()
   const { user } = useAuthContext()
@@ -94,16 +137,39 @@ function SidebarContent({ onClose }) {
 
   const avatarPath = user?.avatar || user?.profileImage
   const avatarUrl = avatarPath && !avatarError ? getFileUrl(avatarPath) : ''
+  const companyName = user?.company?.name
+  const inviteCode = user?.company?.inviteCode
+
+  const visibleNavItems = navItems.filter((item) => !item.visible || item.visible(user?.role))
 
   return (
     <div className="h-full flex flex-col">
       <div className={`p-6 border-b border-border`}>
         <h1 className={`text-2xl font-bold ${isDark ? 'text-white' : 'text-slate-800'}`}>IAI</h1>
         <p className={`text-sm ${isDark ? 'text-gray-400' : 'text-gray-500'}`}>Industrial AI</p>
+
+        {(companyName || user?.role) && (
+          <div className="mt-4 space-y-3">
+            {companyName && (
+              <div className="flex items-center gap-2 min-w-0">
+                <Building2 className="w-4 h-4 flex-shrink-0 opacity-70" />
+                <span className={`text-sm font-medium truncate ${isDark ? 'text-gray-200' : 'text-slate-700'}`}>
+                  {companyName}
+                </span>
+              </div>
+            )}
+            {user?.role && (
+              <span className={cn('inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold', roleBadgeClass(user.role))}>
+                {user.role}
+              </span>
+            )}
+            {inviteCode && <InviteCodePill inviteCode={inviteCode} mutedClass={isDark ? 'text-gray-200' : 'text-slate-700'} />}
+          </div>
+        )}
       </div>
 
       <nav className="flex-1 p-4 space-y-2 overflow-y-auto">
-        {navItems.map((item) => (
+        {visibleNavItems.map((item) => (
           <NavLink
             key={item.path}
             item={item}
@@ -160,4 +226,3 @@ function NavLink({ item, isActive, onClick }) {
     </Link>
   )
 }
-

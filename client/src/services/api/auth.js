@@ -1,10 +1,10 @@
 import apiClient from './client'
 
-function getApiErrorMessage(error, fallback) {
-  const message = error.response?.data?.message
+export function getApiErrorMessage(error, fallback) {
+  const message = error?.response?.data?.message
   if (typeof message === 'string') return message
   if (Array.isArray(message)) return message.join(', ')
-  return error.message || fallback
+  return error?.message || fallback
 }
 
 export async function login(credentials) {
@@ -26,10 +26,14 @@ export async function login(credentials) {
 }
 
 export async function signup(userData) {
-  const response = await apiClient.post('/auth/register', userData)
-  return {
-    token: response.data.data.accessToken,
-    user: response.data.data.user,
+  try {
+    const response = await apiClient.post('/auth/register', userData)
+    return {
+      token: response.data.data.accessToken,
+      user: response.data.data.user,
+    }
+  } catch (error) {
+    throw new Error(getApiErrorMessage(error, 'Signup failed'))
   }
 }
 
@@ -45,6 +49,16 @@ export async function resetPassword(token, password) {
 
 export async function logout() {
   const response = await apiClient.post('/auth/logout')
+  return response.data
+}
+
+/**
+ * DELETE /auth/account
+ * Permanently deletes the caller's own account (any approvalStatus). An approved
+ * CEO receives HTTP 400 and must delete their company first.
+ */
+export async function deleteAccount() {
+  const response = await apiClient.delete('/auth/account')
   return response.data
 }
 

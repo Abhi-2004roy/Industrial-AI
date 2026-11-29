@@ -1,3 +1,4 @@
+import fs from 'fs'
 import path from 'path'
 
 /**
@@ -21,6 +22,22 @@ export function getUploadFileName(storedPath) {
 export function resolveUploadAbsolutePath(storedPath, uploadsDir) {
   const fileName = getUploadFileName(storedPath)
   return fileName ? path.join(uploadsDir, fileName) : null
+}
+
+/**
+ * Best-effort removal of a locally-stored upload (avatar, document, ...).
+ * Never throws: missing files / permission errors are ignored so a deletion
+ * request always succeeds even when the file is already gone.
+ */
+export function deleteLocalUploadFile(storedPath, uploadsDir) {
+  try {
+    const absolutePath = resolveUploadAbsolutePath(storedPath, uploadsDir)
+    if (absolutePath && fs.existsSync(absolutePath)) {
+      fs.unlinkSync(absolutePath)
+    }
+  } catch {
+    // Ignore ENOENT and any other unlink failure.
+  }
 }
 
 export function sanitizeUserForResponse(user) {

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Sparkles, Send, FileText, Loader2 } from 'lucide-react'
 import * as aiApi from '@/services/api/ai'
+import { getApiErrorMessage } from '@/services/api/auth'
 
 export default function AIChat() {
   const { isDark } = useThemeContext()
@@ -15,12 +16,22 @@ export default function AIChat() {
   const [isTyping, setIsTyping] = useState(false)
   const chatEndRef = useRef(null)
 
+  // `GET /documents` returns `{ data: [...], pagination }` (see useDocuments/Documents.jsx).
   const documents = documentsResponse?.data || []
+  const hasDocuments = documents.length > 0
 
   // Scroll to bottom of chat when new messages arrive
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [chatHistory])
+
+  // Auto-select the first available document once the list has loaded.
+  useEffect(() => {
+    const list = documentsResponse?.data || []
+    if (!selectedDocumentId && list.length > 0) {
+      setSelectedDocumentId(list[0]._id)
+    }
+  }, [documentsResponse, selectedDocumentId])
 
   const handleSendMessage = async (e) => {
     e.preventDefault()
@@ -37,7 +48,7 @@ export default function AIChat() {
       const aiMessage = { role: 'assistant', content: result.data?.text || 'Sorry, no response' }
       setChatHistory(prev => [...prev, aiMessage])
     } catch (error) {
-      const errorMessage = { role: 'assistant', content: error.message || 'Something went wrong' }
+      const errorMessage = { role: 'assistant', content: getApiErrorMessage(error, 'Something went wrong') }
       setChatHistory(prev => [...prev, errorMessage])
     } finally {
       setIsTyping(false)
@@ -137,6 +148,14 @@ export default function AIChat() {
 
           {/* Input Area */}
           <div className="p-4 border-t border-border">
+            {!isLoadingDocuments && !hasDocuments && (
+              <p className="mb-2 text-xs text-muted">
+                No documents in your company yet — upload one to start chatting with the AI.
+              </p>
+            )}
+            {!isLoadingDocuments && hasDocuments && !selectedDocumentId && (
+              <p className="mb-2 text-xs text-muted">Select a document to enable sending.</p>
+            )}
             <form onSubmit={handleSendMessage} className="flex gap-2">
               <Input
                 value={inputValue}

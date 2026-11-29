@@ -1,5 +1,7 @@
 import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import {
   BadRequestError,
   UnauthorizedError,
@@ -10,8 +12,13 @@ import config from '../config/index.js';
 import UserRepository from '../repositories/UserRepository.js';
 import CompanyRepository from '../repositories/CompanyRepository.js';
 import companyService from './companyService.js';
-import { sanitizeUserForResponse } from '../utils/filePaths.js';
+import { sanitizeUserForResponse, deleteLocalUploadFile } from '../utils/filePaths.js';
 import { logger } from '../utils/index.js';
+import { getDailyLoginWindowKey } from '../utils/dailyWindow.js';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const uploadsDir = path.resolve(__dirname, '..', config.uploadPath);
 
 export const generateTokens = (userId) => {
   const accessToken = jwt.sign({ id: userId }, config.jwt.secret, {
@@ -98,6 +105,22 @@ export const login = async (email, password) => {
     throw new UnauthorizedError('Invalid credentials');
   }
 
+  // Company-scoped daily login counter (lazy reset at 00:01 IST). Only approved
+  // members of a company are counted, and the counter lives on the Company
+  // document so it survives Render free-tier sleeps (no cron / in-memory timer).
+  const companyId = user.company?._id || user.company;
+  if (companyId && user.approvalStatus === 'APPROVED') {
+    const currentKey = getDailyLoginWindowKey();
+    const company = await CompanyRepository.findById(companyId);
+    if (company) {
+      const isNewWindow = company.dailyLoginWindowKey !== currentKey;
+      await CompanyRepository.updateById(company._id, {
+        dailyLoginCount: isNewWindow ? 1 : (company.dailyLoginCount || 0) + 1,
+        dailyLoginWindowKey: currentKey,
+      });
+    }
+  }
+
   const { accessToken, refreshToken } = generateTokens(user._id);
   await UserRepository.updateRefreshToken(user._id, refreshToken);
 
@@ -113,6 +136,22 @@ export const login = async (email, password) => {
 
 export const logout = async (userId) => {
   await UserRepository.updateRefreshToken(userId, null);
+};
+
+/**
+ * Permanently delete the caller's own account (allowed for ANY approvalStatus).
+ * An APPROVED CEO must delete their company first (see `companyService.deleteCompany`).
+ * The user's local avatar file is removed best-effort before the document.
+ */
+export const deleteAccount = async (user) => {
+  if (user.role === 'CEO' && user.approvalStatus === 'APPROVED' && user.company) {
+    throw new BadRequestError(
+      'As CEO, please use Delete Company in Settings to delete your company first.'
+    );
+  }
+
+  deleteLocalUploadFile(user.avatar, uploadsDir);
+  await UserRepository.deleteById(user._id);
 };
 
 export const recordLogin = async (userId, platform = 'web') => {
@@ -261,6 +300,7 @@ export default {
   register,
   login,
   logout,
+  deleteAccount,
   recordLogin,
   refreshToken,
   getCurrentUser,

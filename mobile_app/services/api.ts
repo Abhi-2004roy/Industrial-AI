@@ -289,6 +289,10 @@ export interface AnalyticsMetrics {
   totalDocuments: number;
   uploadsToday: number;
   viewsThisWeek: number;
+  /** Company-scoped daily login count (resets daily at 00:01 IST). */
+  dailyLogins?: number;
+  /** ISO timestamp of the next daily-login reset (00:01 IST). */
+  nextResetAt?: string;
 }
 
 export interface PieDatum {
@@ -362,6 +366,11 @@ export const authApi = {
 
   async logout(): Promise<void> {
     await request<Envelope<null>>('/auth/logout', { method: 'POST' });
+  },
+
+  /** Permanently delete the caller's own account (any approvalStatus). */
+  async deleteAccount(): Promise<void> {
+    await request<Envelope<null>>('/auth/account', { method: 'DELETE' });
   },
 };
 
@@ -477,6 +486,26 @@ export const companiesApi = {
       body: { companyName: companyName.trim() },
     });
     return res.data;
+  },
+
+  /**
+   * CEO-only: permanently delete the current company.
+   * When `deleteAccounts` is `true` every account is deleted (no `data` returned);
+   * otherwise members are kicked and the sanitized CEO user is returned.
+   */
+  async deleteCompany(
+    confirmName: string,
+    deleteAccounts: boolean
+  ): Promise<{ deletedAccounts: boolean; user?: ApiUser }> {
+    const res = await request<{
+      success: boolean;
+      deletedAccounts: boolean;
+      data?: { user: ApiUser };
+    }>('/companies/current', {
+      method: 'DELETE',
+      body: { confirmName: confirmName.trim(), deleteAccounts },
+    });
+    return { deletedAccounts: res.deletedAccounts, user: res.data?.user };
   },
 };
 
