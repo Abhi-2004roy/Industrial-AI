@@ -283,7 +283,7 @@ export default function UserManagement() {
                               onClick={() => openKickDialog(member)}
                             >
                               <UserMinus className="w-4 h-4 mr-1" />
-                              Kick
+                              LAY-OFF
                             </Button>
                           )}
                         </div>

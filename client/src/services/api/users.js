@@ -26,6 +26,6 @@ export async function updateUserRole(userId, role) {
  * `approvalStatus: 'KICKED'`.
  */
 export async function kickUser(userId, message) {
-  const response = await apiClient.post(`/users/${userId}/kick`, { message })
+  const response = await apiClient.post(`/users/${userId}/lAY-OFF`, { message })
   return response.data.data
 }

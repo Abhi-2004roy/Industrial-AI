@@ -286,7 +286,7 @@ export default function UsersScreen() {
                         (pressed || busy) && styles.pressed,
                       ]}>
                       <Ionicons name="person-remove-outline" size={15} color={colors.destructive} />
-                      <Text style={styles.kickButtonText}>Kick</Text>
+                      <Text style={styles.kickButtonText}>LAY-OFF</Text>
                     </Pressable>
                   ) : null}
                 </View>
@@ -396,7 +396,7 @@ export default function UsersScreen() {
                     styles.modalDisabled,
                   pressed && styles.pressed,
                 ]}>
-                <Text style={styles.modalConfirmText}>Kick</Text>
+                <Text style={styles.modalConfirmText}>LAY-OFF</Text>
               </Pressable>
             </View>
           </View>
