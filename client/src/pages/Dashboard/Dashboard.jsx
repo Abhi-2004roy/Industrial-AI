@@ -1,17 +1,54 @@
 import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { FileText, Upload, Users, TrendingUp } from 'lucide-react'
-import { mockDocuments, mockUsers } from '@/constants/mockData'
+import { FileText, Upload, Users, TrendingUp, Activity } from 'lucide-react'
+import { mockDocuments } from '@/constants/mockData'
 import { useDocuments } from '@/hooks/useDocuments'
-import { useAnalyticsMetrics } from '@/hooks/useAnalytics'
+import { useAnalyticsMetrics, useRecentActivity } from '@/hooks/useAnalytics'
 import { useThemeContext } from '@/context/ThemeContext'
+import { getFileUrl } from '@/utils/fileUrl'
+
+// Human-readable labels for the raw activity `action` codes stored in the log.
+const ACTIVITY_LABELS = {
+  register: 'joined the company',
+  login: 'logged in',
+  logout: 'logged out',
+  update_profile: 'updated their profile',
+  update_profile_image: 'updated their profile photo',
+  upload_document: 'uploaded a document',
+  delete_document: 'deleted a document',
+  request_email_verification: 'requested email verification',
+}
+
+function describeActivity(entry) {
+  const label = ACTIVITY_LABELS[entry.action] || 'performed an action'
+  const title = entry.metadata?.title
+  if (entry.action === 'upload_document' && title) return `${label}: ${title}`
+  return label
+}
+
+function timeAgo(date) {
+  const diff = Date.now() - new Date(date).getTime()
+  if (!Number.isFinite(diff)) return ''
+  const seconds = Math.max(0, Math.floor(diff / 1000))
+  if (seconds < 60) return `${seconds}s ago`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m ago`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours}h ago`
+  return `${Math.floor(hours / 24)}d ago`
+}
 
 export default function Dashboard() {
   const { data } = useDocuments()
   const { data: metrics, isLoading: metricsLoading } = useAnalyticsMetrics()
+  const { data: activity, isLoading: activityLoading } = useRecentActivity()
   const docs = data?.data || mockDocuments
   const { isDark } = useThemeContext()
+
+  // Only the most recent 5 entries are shown; the rest stay logged on the
+  // server (the API already caps the response, this guards the client too).
+  const activityList = useMemo(() => (activity || []).slice(0, 5), [activity])
 
   const [now, setNow] = useState(() => Date.now())
 
@@ -186,20 +223,50 @@ export default function Dashboard() {
               <CardTitle className={`${isDark ? 'text-white' : ''}`}>Team Activity</CardTitle>
             </CardHeader>
             <CardContent>
-              <div className="space-y-4">
-                {mockUsers.slice(0, 5).map((user) => (
-                  <div key={user.id} className={`flex items-center gap-4 p-3 rounded-lg ${isDark ? 'hover:bg-slate-700' : 'hover:bg-muted/20'}`}>
-                    <div className="w-10 h-10 bg-primary rounded-full flex items-center justify-center text-white font-medium">
-                      {user.name.charAt(0)}
+              {activityLoading ? (
+                <p className={`py-6 text-center text-sm ${isDark ? 'text-slate-400' : 'text-muted'}`}>
+                  Loading activity...
+                </p>
+              ) : activityList.length === 0 ? (
+                <div className="py-6 text-center">
+                  <Activity className={`w-8 h-8 mx-auto mb-2 ${isDark ? 'text-slate-500' : 'text-muted'}`} />
+                  <p className={`text-sm ${isDark ? 'text-slate-400' : 'text-muted'}`}>
+                    No team activity yet.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  {activityList.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className={`flex items-center gap-4 p-3 rounded-lg ${isDark ? 'hover:bg-slate-700' : 'hover:bg-muted/20'}`}
+                    >
+                      {entry.user?.avatar ? (
+                        <img
+                          src={getFileUrl(entry.user.avatar)}
+                          alt={entry.user.name}
+                          className="w-10 h-10 rounded-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 bg-primary rounded-full flex items-center justify-center text-white font-medium">
+                          {(entry.user?.name || '?').charAt(0).toUpperCase()}
+                        </div>
+                      )}
+                      <div className="flex-1 min-w-0">
+                        <p className={`font-medium truncate ${isDark ? 'text-white' : ''}`}>
+                          {entry.user?.name || 'Unknown user'}
+                        </p>
+                        <p className={`text-sm truncate ${isDark ? 'text-slate-400' : 'text-muted'}`}>
+                          {describeActivity(entry)}
+                        </p>
+                      </div>
+                      <span className={`text-xs whitespace-nowrap ${isDark ? 'text-slate-400' : 'text-muted'}`}>
+                        {timeAgo(entry.createdAt)}
+                      </span>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <p className={`font-medium truncate ${isDark ? 'text-white' : ''}`}>{user.name}</p>
-                      <p className={`text-sm truncate ${isDark ? 'text-slate-400' : 'text-muted'}`}>Just uploaded a document</p>
-                    </div>
-                    <span className={`text-xs ${isDark ? 'text-slate-400' : 'text-muted'}`}>2m ago</span>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </CardContent>
           </Card>
         </motion.div>

@@ -12,6 +12,7 @@ export const logActivity = (options = {}) => {
         try {
           const activityLog = new ActivityLog({
             user: req.user._id,
+            company: req.user.company || null,
             action: action || req.method + ' ' + req.path,
             resourceType,
             resourceId: getResourceId ? getResourceId(req) : undefined,

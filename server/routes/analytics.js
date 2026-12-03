@@ -22,6 +22,9 @@ router.use(protect)
 
 router.get('/metrics', requireApproved, analyticsController.getMetrics)
 
+// Company-scoped Team Activity feed (latest 5, newest first).
+router.get('/activity', requireApproved, analyticsController.getRecentActivity)
+
 // PDF analytics reports are restricted to CEO / CFO.
 router.post(
   '/analyze-document',

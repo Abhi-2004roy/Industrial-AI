@@ -8,6 +8,18 @@ export function useAnalyticsMetrics() {
   })
 }
 
+/**
+ * Team Activity feed — the latest 5 actions company-wide. Refetches every 15s
+ * so new uploads / logins appear on the dashboard automatically.
+ */
+export function useRecentActivity() {
+  return useQuery({
+    queryKey: ['recent-activity'],
+    queryFn: analyticsApi.getRecentActivity,
+    refetchInterval: 15000,
+  })
+}
+
 export function useAnalyzeDocument() {
   return useMutation({
     mutationFn: analyticsApi.analyzeDocument,

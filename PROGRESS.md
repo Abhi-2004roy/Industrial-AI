@@ -71,6 +71,22 @@ Building a complete enterprise platform with backend, AI integration, deployment
   - Composed chart for value degradation vs company growth over 5 years
   - Example PDF template link
   - `GROQ_MODEL`/`GROQ_API_KEY` documented in `server/.env.example`
+- ✅ **Dynamic Team Activity feed (desktop + mobile)**:
+  - `GET /analytics/activity` returns the latest 5 company-scoped actions (newest first)
+  - `ActivityLog` gained a `company` field + `{ company, createdAt: -1 }` index
+  - `logActivity` middleware stamps `company`; upload / delete / profile-image routes log activity
+  - Dashboard Team Activity card renders the real feed instead of placeholder users (boilerplate removed)
+  - Older entries stay logged in `ActivityLog` — only the visible list is capped at 5
+  - Mobile dashboard mirrors the feed via `analyticsApi.activity()`
+
+## Latest Session: Team Activity Feed Fixes (dashboard)
+
+- [x] Step 1 — Removed boilerplate template content from the dashboard Team Activity card
+- [x] Step 2 — Team Activity component now renders the latest 5 dynamic actions (updates/uploads/etc.) across all users, newest → oldest
+- [x] Step 3 — Persistence fixed: visible list capped at the latest 5 while every older entry remains logged in `ActivityLog` (no records deleted)
+- [x] Step 4 — Notifications untouched: temporary toast still auto-dismisses (~2s), while the persistent Team Activity list stays accurate
+- [x] Step 5 — Verified: `node --check`, desktop `npm run lint` (0 errors) + `npm run build`, mobile `npx tsc --noEmit` + `npx expo lint`
+- [x] Step 6 — Desktop + mobile parity validated and changes committed to GitHub
 
 ## Pending/Next Steps
 

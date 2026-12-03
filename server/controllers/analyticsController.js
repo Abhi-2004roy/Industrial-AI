@@ -10,6 +10,16 @@ export const getMetrics = async (req, res, next) => {
   }
 }
 
+// GET /analytics/activity — company-scoped Team Activity feed (latest 5).
+export const getRecentActivity = async (req, res, next) => {
+  try {
+    const activity = await analyticsService.getRecentActivity(req.user.company, 5)
+    res.status(200).json({ success: true, data: activity })
+  } catch (err) {
+    next(err)
+  }
+}
+
 export const analyzeDocument = async (req, res, next) => {
   try {
     if (!req.file) {
@@ -33,5 +43,6 @@ export const analyzeDocument = async (req, res, next) => {
 
 export default {
   getMetrics,
+  getRecentActivity,
   analyzeDocument,
 }

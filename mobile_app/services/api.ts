@@ -295,6 +295,16 @@ export interface AnalyticsMetrics {
   nextResetAt?: string;
 }
 
+/** One entry in the company-scoped Team Activity feed (latest 5). */
+export interface ActivityEntry {
+  id: string;
+  action: string;
+  resourceType?: string | null;
+  metadata?: { title?: string } | null;
+  user?: { id: string; name: string; avatar?: string | null } | null;
+  createdAt: string;
+}
+
 export interface PieDatum {
   name: string;
   value: number;
@@ -440,6 +450,12 @@ export const analyticsApi = {
   async metrics(): Promise<AnalyticsMetrics> {
     const res = await request<Envelope<AnalyticsMetrics>>('/analytics/metrics');
     return res.data;
+  },
+
+  /** Latest 5 team actions company-wide, newest first. */
+  async activity(): Promise<ActivityEntry[]> {
+    const res = await request<Envelope<ActivityEntry[]>>('/analytics/activity');
+    return res.data ?? [];
   },
 
   async analyzePdf(formData: FormData): Promise<AnalysisResult> {

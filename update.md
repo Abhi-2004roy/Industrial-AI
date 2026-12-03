@@ -376,3 +376,67 @@ Files Modified:
 - Mobile view of the AI Assistant page still has layout issues
 - Notifications do not work yet
 - User role cannot be edited/reassigned yet
+
+---
+
+## Team Activity Feed — Dashboard Fixes
+
+### Step 1: Remove boilerplate template content from Team Activity
+- The dashboard "Team Activity" card rendered `mockUsers.slice(0, 5)` with hard-coded "Just uploaded a document" / "2m ago" text.
+- Removed the `mockUsers` dependency and all placeholder rows.
+
+Files Modified:
+- client/src/pages/Dashboard/Dashboard.jsx
+
+### Step 2: Dynamic latest-5 activity feed (newest first)
+- **Backend**: Added `getRecentActivity(companyId, limit = 5)` to `analyticsService.js` — queries `ActivityLog` scoped to the caller's company, sorted `createdAt: -1`, populated with the actor's `name`/`avatar`.
+- **Backend**: Added `GET /analytics/activity` (`analyticsController.getRecentActivity` + `routes/analytics.js`), guarded by `protect` + `requireApproved`.
+- **Backend**: Added a company field + `{ company, createdAt: -1 }` index to the `ActivityLog` model.
+- **Backend**: The `logActivity` middleware now stamps `company` on every entry, and auth logs (`login`/`register`) pass the actor's company through `analyticsService.logAuthActivity`.
+- **Backend**: `POST /documents/upload`, `DELETE /documents/:id`, and `POST /documents/profile-image` now emit activity entries via `logActivity`.
+- **Frontend**: Added `getRecentActivity()` API + `useRecentActivity()` hook (15s refetch).
+- **Frontend**: Dashboard Team Activity now renders the real feed (name from `user`, action label from `metadata.title`, live "x ago" timestamps).
+
+Files Modified/Created:
+- server/models/ActivityLog.js
+- server/middlewares/activityLogger.js
+- server/services/analyticsService.js
+- server/controllers/authController.js
+- server/controllers/analyticsController.js
+- server/routes/analytics.js
+- server/routes/documents.js
+- client/src/services/api/analytics.js
+- client/src/hooks/useAnalytics.js
+- client/src/pages/Dashboard/Dashboard.jsx
+
+### Step 3: Persistence — visible list capped at 5, history retained
+- `getRecentActivity` only limits the **query/response** to 5 entries; it never deletes rows, so older activity stays logged in `ActivityLog` for the full audit history.
+- Client applies a defensive `.slice(0, 5)` so the visible list always shows exactly the newest five.
+
+Files Modified:
+- server/services/analyticsService.js
+- client/src/pages/Dashboard/Dashboard.jsx
+- mobile_app/app/(drawer)/index.tsx
+
+### Step 4: Notifications unchanged (temporary toast) + persistent feed
+- Verified the existing top toast still auto-dismisses after `2000ms` (`TopToast.jsx` / `TopToastBanner.tsx`) and the `AppLayout`/mobile `_layout` poller is untouched.
+- The Team Activity feed is a separate, persistent list driven by React Query / `useFocusEffect`, so the short-lived alert and the durable list coexist.
+
+Files Verified (unchanged):
+- client/src/components/common/TopToast.jsx
+- client/src/components/layout/AppLayout.jsx
+- mobile_app/components/ui/TopToastBanner.tsx
+
+### Step 5: Verification
+- `node --check` on all modified server files → pass.
+- Desktop: `npm run lint` → 0 errors; `npm run build` → success.
+- Mobile: `npx tsc --noEmit` → 0 errors; `npx expo lint` → pass.
+- New actions (upload/login/profile/delete) now create activity rows that surface at the top of the feed, pushing older rows out of the top 5 while all remain logged.
+
+### Step 6: Desktop + mobile parity & commit
+- Mirrored the feed on mobile: added `ActivityEntry` type + `analyticsApi.activity()` and a "Team Activity" section on the mobile dashboard.
+- Committed all changes to GitHub.
+
+Files Modified:
+- mobile_app/services/api.ts
+- mobile_app/app/(drawer)/index.tsx

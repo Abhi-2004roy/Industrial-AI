@@ -228,10 +228,11 @@ ${documentText}`
   }
 }
 
-export async function logAuthActivity(userId, action, req) {
+export async function logAuthActivity(userId, action, req, companyId = null) {
   try {
     await ActivityLog.create({
       user: userId,
+      company: companyId || null,
       action,
       resourceType: 'auth',
       ipAddress: req.ip,
@@ -242,9 +243,41 @@ export async function logAuthActivity(userId, action, req) {
   }
 }
 
+/**
+ * Company-scoped Team Activity feed for the dashboard.
+ *
+ * Returns the `limit` most recent activity entries (newest first) for the
+ * company. Older entries are intentionally retained in the ActivityLog
+ * collection — this only trims the *visible* list, it never deletes records,
+ * so the full audit history remains queryable.
+ */
+export async function getRecentActivity(companyId, limit = 5) {
+  if (!companyId) return []
+
+  const companyObjectId = new mongoose.Types.ObjectId(companyId)
+
+  const logs = await ActivityLog.find({ company: companyObjectId })
+    .sort({ createdAt: -1 })
+    .limit(limit)
+    .populate('user', 'name avatar')
+    .lean()
+
+  return logs.map((log) => ({
+    id: String(log._id),
+    action: log.action,
+    resourceType: log.resourceType || null,
+    metadata: log.metadata || null,
+    user: log.user
+      ? { id: String(log.user._id), name: log.user.name, avatar: log.user.avatar || null }
+      : null,
+    createdAt: log.createdAt,
+  }))
+}
+
 export default {
   getMetrics,
   analyzeDocument,
   extractPdfText,
   logAuthActivity,
+  getRecentActivity,
 }

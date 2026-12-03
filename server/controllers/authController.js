@@ -22,7 +22,12 @@ export const register = async (req, res, next) => {
       path: '/api/v1/auth/refresh-token',
     });
 
-    await analyticsService.logAuthActivity(user._id || user.id, 'register', req);
+    await analyticsService.logAuthActivity(
+      user._id || user.id,
+      'register',
+      req,
+      user.company?._id || user.company || null
+    );
 
     res.status(201).json({
       success: true,
@@ -45,7 +50,12 @@ export const login = async (req, res, next) => {
     });
 
     await authService.recordLogin(user._id || user.id, req.headers['x-platform'] || 'web');
-    await analyticsService.logAuthActivity(user._id || user.id, 'login', req);
+    await analyticsService.logAuthActivity(
+      user._id || user.id,
+      'login',
+      req,
+      user.company?._id || user.company || null
+    );
 
     res.status(200).json({
       success: true,

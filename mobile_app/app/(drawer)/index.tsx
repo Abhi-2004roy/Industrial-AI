@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Image, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Screen } from '@/components/ui/Screen';
 import { Card, EmptyState, SectionTitle, StatCard } from '@/components/ui/primitives';
@@ -12,9 +12,42 @@ import {
   analyticsApi,
   documentsApi,
   resolveAssetUrl,
+  type ActivityEntry,
   type AnalyticsMetrics,
   type ApiDocument,
 } from '@/services/api';
+
+// Human-readable labels for the raw activity `action` codes stored server-side.
+const ACTIVITY_LABELS: Record<string, string> = {
+  register: 'joined the company',
+  login: 'logged in',
+  logout: 'logged out',
+  update_profile: 'updated their profile',
+  update_profile_image: 'updated their profile photo',
+  upload_document: 'uploaded a document',
+  delete_document: 'deleted a document',
+  request_email_verification: 'requested email verification',
+};
+
+function describeActivity(entry: ActivityEntry): string {
+  const label = ACTIVITY_LABELS[entry.action] || 'performed an action';
+  const title = entry.metadata?.title;
+  if (entry.action === 'upload_document' && title) return `${label}: ${title}`;
+  return label;
+}
+
+function timeAgo(date?: string): string {
+  if (!date) return '';
+  const diff = Date.now() - new Date(date).getTime();
+  if (!Number.isFinite(diff)) return '';
+  const seconds = Math.max(0, Math.floor(diff / 1000));
+  if (seconds < 60) return `${seconds}s ago`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
 
 export default function DashboardScreen() {
   const { user, refreshUser } = useAuth();
@@ -22,6 +55,7 @@ export default function DashboardScreen() {
   const styles = useMemo(() => createStyles(colors, isDark), [colors, isDark]);
   const [metrics, setMetrics] = useState<AnalyticsMetrics | null>(null);
   const [documents, setDocuments] = useState<ApiDocument[]>([]);
+  const [activity, setActivity] = useState<ActivityEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
@@ -30,12 +64,15 @@ export default function DashboardScreen() {
   const load = useCallback(async () => {
     setError('');
     try {
-      const [metricsData, docs] = await Promise.all([
+      const [metricsData, docs, recentActivity] = await Promise.all([
         analyticsApi.metrics(),
         documentsApi.list(),
+        analyticsApi.activity(),
       ]);
       setMetrics(metricsData);
       setDocuments(docs);
+      // The API already caps this to the latest 5; slicing guards the client.
+      setActivity(recentActivity.slice(0, 5));
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load dashboard');
     } finally {
@@ -188,6 +225,44 @@ export default function DashboardScreen() {
           ))
         )}
       </Card>
+
+      <SectionTitle>Team Activity</SectionTitle>
+      <Card>
+        {activity.length === 0 ? (
+          <EmptyState
+            icon="pulse-outline"
+            title={loading ? 'Loading…' : 'No team activity yet'}
+            message="Actions from your teammates will show up here."
+          />
+        ) : (
+          activity.map((entry, index) => {
+            const avatarUrl = resolveAssetUrl(entry.user?.avatar);
+            const initial = (entry.user?.name || '?').charAt(0).toUpperCase();
+            return (
+              <View
+                key={entry.id}
+                style={[styles.docRow, index > 0 && styles.docRowBorder]}>
+                {avatarUrl ? (
+                  <Image source={{ uri: avatarUrl }} style={styles.activityAvatar} />
+                ) : (
+                  <View style={styles.activityAvatarFallback}>
+                    <Text style={styles.activityAvatarText}>{initial}</Text>
+                  </View>
+                )}
+                <View style={styles.docInfo}>
+                  <Text style={styles.docTitle} numberOfLines={1}>
+                    {entry.user?.name || 'Unknown user'}
+                  </Text>
+                  <Text style={styles.docMeta} numberOfLines={1}>
+                    {describeActivity(entry)}
+                  </Text>
+                </View>
+                <Text style={styles.docDate}>{timeAgo(entry.createdAt)}</Text>
+              </View>
+            );
+          })
+        )}
+      </Card>
     </Screen>
   );
 }
@@ -299,5 +374,23 @@ const createStyles = (c: Palette, dark: boolean) =>
     docDate: {
       fontSize: 12,
       color: c.textMuted,
+    },
+    activityAvatar: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+    },
+    activityAvatarFallback: {
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: c.primary,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    activityAvatarText: {
+      color: '#ffffff',
+      fontSize: 16,
+      fontWeight: '600',
     },
   });
