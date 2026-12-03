@@ -402,7 +402,7 @@ export default function UserManagement() {
               onClick={handleKick}
               disabled={kickBusy || kickReason.trim().length < 3}
             >
-              {kickBusy ? 'Removing...' : 'Remove Member'}
+              {kickBusy ? 'Firing...' : 'Lay-off Member'}
             </Button>
           </DialogFooter>
         </DialogContent>
